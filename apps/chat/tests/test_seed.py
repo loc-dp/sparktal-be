@@ -12,10 +12,6 @@ BACKEND = "Senior Backend Engineer"
 def test_seed_opens_backend_threads_and_a_realistic_conversation() -> None:
     call_command("seed_demo", force=True)
 
-    general = Channel.objects.filter(job__title=BACKEND, application__isnull=True)
-    assert {"NorthStar Talent", "Bluefin Search"} <= set(
-        general.values_list("recruiter__nickname", flat=True)
-    )
     quan = Channel.objects.get(
         job__title=BACKEND,
         recruiter__nickname="NorthStar Talent",
@@ -40,12 +36,9 @@ def test_a_message_about_a_candidate_lives_in_that_candidates_thread() -> None:
     call_command("seed_demo", force=True)
 
     for channel in Channel.objects.all():
+        assert channel.application_id is not None, channel
         for message in channel.messages.all():
             assert message.application_id == channel.application_id, (channel, message.body)
-    assert not any(
-        "Phạm Minh Quân" in message.body
-        for message in Message.objects.filter(channel__application__isnull=True)
-    )
 
 
 def test_a_duplicate_flag_line_sits_in_the_thread_of_a_real_duplicate() -> None:
@@ -60,17 +53,40 @@ def test_a_duplicate_flag_line_sits_in_the_thread_of_a_real_duplicate() -> None:
         assert message.application.candidate.full_name in message.body
 
 
-def test_each_demo_headhunter_keeps_a_conversation_in_a_general_thread() -> None:
+def test_seed_makes_no_general_channel() -> None:
+    call_command("seed_demo", reset=True, force=True)
+
+    assert Channel.objects.exists()
+    assert not Channel.objects.filter(application__isnull=True).exists()
+    assert not Message.objects.filter(body__endswith="joined this job").exists()
+
+
+def test_each_demo_headhunter_keeps_a_conversation_in_a_candidate_thread() -> None:
     call_command("seed_demo", force=True)
 
     for nickname in ("NorthStar Talent", "Bluefin Search", "Atlas Hunters"):
         talked = Message.objects.filter(
-            channel__application__isnull=True,
+            channel__application__isnull=False,
             channel__recruiter__nickname=nickname,
             kind=MessageKind.USER,
         )
         assert talked.filter(author__kind="recruiter").exists(), nickname
         assert talked.filter(author__kind="company").exists(), nickname
+
+
+def test_seed_has_a_thread_without_a_human_message() -> None:
+    """Every demo job with threads shows at least one CV that has no chat row yet."""
+    call_command("seed_demo", force=True)
+
+    jobs = set(Channel.objects.values_list("job_id", flat=True))
+    assert jobs
+    for job_id in jobs:
+        threads = Channel.objects.filter(job_id=job_id)
+        quiet = threads.exclude(messages__kind=MessageKind.USER)
+        assert quiet.exists(), threads.first().job.title  # type: ignore[union-attr]
+        for thread in quiet:
+            assert list(thread.messages.values_list("kind", flat=True)) == [MessageKind.SYSTEM]
+    assert Channel.objects.filter(messages__kind=MessageKind.USER).exists()
 
 
 def test_seed_totals_are_pinned() -> None:
@@ -88,7 +104,7 @@ def test_seed_totals_are_pinned() -> None:
         Message.objects.count(),
     )
 
-    assert first == again == (11, 18, 45)  # general threads, candidate threads, messages
+    assert first == again == (0, 18, 35)  # general threads, candidate threads, messages
 
 
 def test_every_channel_has_its_last_message_time() -> None:

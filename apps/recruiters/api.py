@@ -1,5 +1,5 @@
 from django.contrib.auth import login
-from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, Q, QuerySet
 from django.http import Http404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -12,7 +12,6 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.candidates.models import Application, Stage
-from apps.chat.models import Channel
 from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
 from apps.jobs.marketplace import annotate_joined_jobs
 from apps.jobs.models import Job, JobStatus
@@ -173,12 +172,9 @@ class RecruiterJobDetailView(RetrieveAPIView[Job]):
 
     def get_queryset(self) -> QuerySet[Job]:
         recruiter = _recruiter(self)
-        channel = Channel.objects.filter(
-            job=OuterRef("pk"), recruiter=recruiter, application__isnull=True
-        ).values("id")[:1]
         return annotate_joined_jobs(
             jobs_open_to(recruiter).select_related("company", "office"), recruiter
-        ).annotate(channel_id=Subquery(channel))
+        )
 
 
 SCREENED_STAGES = (Stage.SCREEN, Stage.INTERVIEW, Stage.OFFER, Stage.ONBOARDED)

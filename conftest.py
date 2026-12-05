@@ -7,7 +7,6 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.accounts.tests.factories import UserFactory
-from apps.chat.models import Channel
 from apps.companies.models import Company, CompanyMembership, CompanyRole
 from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory, OfficeFactory
 from apps.jobs.models import Job, JobAssignment
@@ -145,11 +144,6 @@ def rejected_recruiter_user(db: None) -> User:
         ),
     )
     return profile.user
-
-
-@pytest.fixture
-def channel(job: Job, recruiter_profile: RecruiterProfile) -> Channel:
-    return Channel.objects.create(job=job, recruiter=recruiter_profile)
 
 
 @pytest.fixture

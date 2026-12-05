@@ -134,9 +134,8 @@ def test_growth_analyst_is_assigned_to_bluefin_search_only() -> None:
     team = JobAssignment.objects.filter(job__title=ANALYST)
     assert [a.recruiter.user.email for a in team] == ["bluefin@example.com"]
     assert team[0].left_at is None
-    assert Channel.objects.filter(
-        job__title=ANALYST, recruiter__user__email="bluefin@example.com"
-    ).exists()
+    # Being put on a job opens no chat thread: chat is one thread per candidate sent.
+    assert not Channel.objects.filter(job__title=ANALYST, application__isnull=True).exists()
 
     northstar = RecruiterProfile.objects.get(user__email="northstar@example.com")
     assert not jobs_open_to(northstar).filter(title=ANALYST).exists()

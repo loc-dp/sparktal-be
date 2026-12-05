@@ -121,22 +121,24 @@ def test_a_thread_names_its_candidate(
     )
 
 
-def test_sending_a_message_moves_last_message_at(channel: Channel) -> None:
-    assert channel.last_message_at is None
-    message = MessageFactory(channel=channel, body="Hello")
-    channel.refresh_from_db()
-    assert channel.last_message_at == message.created_at
+def test_sending_a_message_moves_last_message_at(general_channel: Channel) -> None:
+    assert general_channel.last_message_at is None
+    message = MessageFactory(channel=general_channel, body="Hello")
+    general_channel.refresh_from_db()
+    assert general_channel.last_message_at == message.created_at
 
 
-def test_system_messages_have_no_author(channel: Channel) -> None:
-    message = MessageFactory(channel=channel, author=None, kind=MessageKind.SYSTEM, body="x")
+def test_system_messages_have_no_author(general_channel: Channel) -> None:
+    message = MessageFactory(
+        channel=general_channel, author=None, kind=MessageKind.SYSTEM, body="x"
+    )
     assert message.author is None
 
 
-def test_messages_are_ordered_oldest_first(channel: Channel) -> None:
-    first = MessageFactory(channel=channel, body="one")
-    second = MessageFactory(channel=channel, body="two")
-    assert list(channel.messages.all()) == [first, second]
+def test_messages_are_ordered_oldest_first(general_channel: Channel) -> None:
+    first = MessageFactory(channel=general_channel, body="one")
+    second = MessageFactory(channel=general_channel, body="two")
+    assert list(general_channel.messages.all()) == [first, second]
 
 
 def test_channels_are_ordered_by_last_activity(job: Job) -> None:

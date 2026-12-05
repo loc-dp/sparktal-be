@@ -129,11 +129,11 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
 
 
 class ChannelSerializer(serializers.ModelSerializer[Channel]):
-    # The list view passes `can_post` (see `can_post_to_channels`) and prefetches the newest
-    # message into `latest_message`, so a page of rows costs a fixed number of queries.
-    kind = serializers.ChoiceField(choices=("general", "candidate"), read_only=True)
+    """The chat thread about one submitted candidate."""
+
+    # Only candidate threads reach here (`channels_visible_to`). The list view prefetches the
+    # newest message into `latest_message`, so a page of rows costs a fixed number of queries.
     application = serializers.SerializerMethodField()
-    can_post = serializers.SerializerMethodField()
     job = serializers.SerializerMethodField()
     company = serializers.SerializerMethodField()
     recruiter = serializers.SerializerMethodField()
@@ -144,9 +144,7 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
         model = Channel
         fields = (
             "id",
-            "kind",
             "application",
-            "can_post",
             "job",
             "company",
             "recruiter",
@@ -155,15 +153,11 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
             "last_message",
         )
 
-    @extend_schema_field(ChannelApplicationSerializer(allow_null=True))
-    def get_application(self, channel: Channel) -> dict[str, str] | None:
+    @extend_schema_field(ChannelApplicationSerializer)
+    def get_application(self, channel: Channel) -> dict[str, str]:
         application = channel.application
-        if application is None:
-            return None
+        assert application is not None, "only candidate threads are listed"
         return {"id": str(application.pk), "candidate_name": application.candidate.full_name}
-
-    def get_can_post(self, channel: Channel) -> bool:
-        return bool(self.context["can_post"][channel.pk])
 
     def get_job(self, channel: Channel) -> dict[str, Any]:
         return {

@@ -22,8 +22,6 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
 from apps.accounts.models import User
-from apps.chat.models import Channel
-from apps.chat.signals import ensure_channel
 from apps.jobs.bounty import clean_bounty, has_bounty
 from apps.jobs.marketplace import marketplace_queryset
 from apps.jobs.models import PRIVATE_STATUSES, Job, JobAssignment, JobStatus
@@ -160,7 +158,6 @@ def assign_recruiters(
             assignment.save(update_fields=["left_at", "joined_at"])
         else:
             continue
-        ensure_channel(locked, approved[recruiter_id])
         assigned.append(assignment)
     if assigned:
         logger.info(
@@ -200,7 +197,7 @@ def unassign_recruiter(job: Job, *, recruiter_id: UUID) -> JobAssignment:
 
 @transaction.atomic
 def join_job(job: Job, recruiter: RecruiterProfile) -> tuple[JobAssignment, bool]:
-    """Put the recruiter on the job (again, if they left), with their chat channel.
+    """Put the recruiter on the job (again, if they left).
 
     Under the job lock, so `assign_recruiters` and `unassign_recruiter` see the assignment.
     """
@@ -209,14 +206,13 @@ def join_job(job: Job, recruiter: RecruiterProfile) -> tuple[JobAssignment, bool
     if not created and assignment.left_at is not None:
         assignment.left_at = None
         assignment.save(update_fields=["left_at"])
-    ensure_channel(locked, recruiter)
     return assignment, created
 
 
 @transaction.atomic
 def join_marketplace_job(
     job_id: UUID | str, recruiter: RecruiterProfile
-) -> tuple[JobAssignment, bool, Channel]:
+) -> tuple[JobAssignment, bool]:
     """Join from the marketplace: only a job that is on it, checked while holding its lock.
 
     The lookup is the lock (`FOR UPDATE OF` the job row), and Postgres re-reads the row's
@@ -228,9 +224,4 @@ def join_marketplace_job(
     )
     if locked is None:
         raise Http404
-    assignment, created = join_job(locked, recruiter)
-    # A plain read of the general thread, not a second `ensure_channel`: `join_job` has just made
-    # sure it exists. A candidate thread of theirs may exist too, from a CV they sent before they
-    # left, so the lookup must say which one it means.
-    channel = Channel.objects.get(job=locked, recruiter=recruiter, application__isnull=True)
-    return assignment, created, channel
+    return join_job(locked, recruiter)

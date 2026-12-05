@@ -195,8 +195,7 @@ class RecruiterJobSerializer(CommissionReadFields, serializers.ModelSerializer[J
 
 
 class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
-    """A job as its headhunter reads it. `channel_id` comes from an annotation on the queryset
-    (`RecruiterJobDetailView`), so a list that reuses this serializer must annotate it too."""
+    """A job as its headhunter reads it."""
 
     company = serializers.SerializerMethodField()
     location_label = serializers.CharField(read_only=True)
@@ -206,7 +205,6 @@ class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerial
     active_count = serializers.IntegerField(read_only=True)
     hired_count = serializers.IntegerField(read_only=True)
     other_recruiters_count = serializers.IntegerField(read_only=True)
-    channel_id = serializers.UUIDField(read_only=True, allow_null=True)
 
     class Meta:
         model = Job
@@ -240,7 +238,6 @@ class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerial
             "active_count",
             "hired_count",
             "other_recruiters_count",
-            "channel_id",
         )
         read_only_fields = fields
 

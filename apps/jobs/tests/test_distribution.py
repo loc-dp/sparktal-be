@@ -147,7 +147,7 @@ def test_distribute_assigns_and_goes_live(
     assert pending_job.published_at is not None
     held = JobAssignment.objects.filter(job=pending_job, left_at__isnull=True)
     assert [assignment.recruiter_id for assignment in held] == [approved.pk]
-    assert Channel.objects.filter(job=pending_job, recruiter=approved).exists()
+    assert not Channel.objects.filter(job=pending_job).exists()
 
 
 def test_distribute_ignores_marketplace_when_off(
@@ -504,7 +504,7 @@ def test_set_marketplace_only_on_a_distributed_job() -> None:
         assert job.on_marketplace is False
 
 
-def test_join_job_puts_the_recruiter_on_with_a_channel(
+def test_join_job_puts_the_recruiter_on_without_a_channel(
     recruiter_profile: RecruiterProfile,
 ) -> None:
     job = cast(Job, JobFactory())
@@ -513,7 +513,7 @@ def test_join_job_puts_the_recruiter_on_with_a_channel(
 
     assert created is True
     assert assignment.is_active
-    assert Channel.objects.filter(job=job, recruiter=recruiter_profile).exists()
+    assert not Channel.objects.filter(job=job).exists()
 
 
 def _first_statement(action: Callable[[], Any]) -> str:

@@ -9,19 +9,19 @@ from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
 from apps.chat.access import (
-    GENERAL_READ_ONLY,
     can_access_channel,
     can_post_to_channel,
     channel_audience,
+    channels_listed_for,
     channels_visible_to,
     with_unread_count,
 )
-from apps.chat.models import Channel, ChannelRead
-from apps.chat.tests.factories import ChannelFactory, MessageFactory
+from apps.chat.models import Channel, ChannelRead, MessageKind
+from apps.chat.tests.factories import ChannelFactory, GeneralChannelFactory, MessageFactory
 from apps.companies.models import Company
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.conftest import TeamWorld, team_world  # noqa: F401  (team_world: the fixture)
-from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
+from apps.jobs.tests.factories import JobFactory
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
@@ -49,11 +49,11 @@ def test_hiring_manager_only_sees_channels_of_their_teams_jobs(
 def test_recruiter_lists_only_own_channels(
     company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User
 ) -> None:
-    """Two headhunters on one job: each reaches their own general and candidate threads only."""
+    """Two headhunters on one job: each reaches their own candidate threads only."""
     job = JobFactory(company=company)
     rival = RecruiterProfileFactory(nickname="Bluefin Search")
-    mine = [_assigned_channel(job, recruiter_profile), _submitted(job, recruiter_profile).channel]
-    theirs = [_assigned_channel(job, rival), _submitted(job, rival).channel]
+    mine = [_submitted(job, recruiter_profile).channel, _submitted(job, recruiter_profile).channel]
+    theirs = [_submitted(job, rival).channel]
     assert set(channels_visible_to(recruiter_user)) == set(mine)
     for channel in mine:
         assert can_access_channel(recruiter_user, channel)
@@ -89,21 +89,18 @@ def test_signed_out_reaches_nothing(company: Company) -> None:
 
 
 def test_company_user_sees_team_job_channels_only(team_world: TeamWorld) -> None:  # noqa: F811
-    """Candidate and general threads of a team's job reach that team and the admin, nobody else."""
+    """Candidate threads of a team's job reach that team and the admin, nobody else."""
     world = team_world
     candidate_a = world.application_a.channel
-    general_a = _assigned_channel(world.job_a, world.recruiter)
-    general_b = _assigned_channel(world.job_b, world.recruiter)
-    team_a = {candidate_a, general_a}
-    assert set(channels_visible_to(world.admin)) == {*team_a, general_b}
-    assert set(channels_visible_to(world.hm_a)) == team_a
-    assert set(channels_visible_to(world.hm_b)) == {general_b}
-    for channel in team_a:
-        assert can_access_channel(world.hm_a, channel)
-        assert can_post_to_channel(world.hm_a, channel)
-        assert not can_access_channel(world.hm_b, channel)
-        assert not can_post_to_channel(world.hm_b, channel)
-        assert world.hm_b not in channel_audience(channel)
+    candidate_b = _submitted(world.job_b, world.recruiter).channel
+    assert set(channels_visible_to(world.admin)) == {candidate_a, candidate_b}
+    assert set(channels_visible_to(world.hm_a)) == {candidate_a}
+    assert set(channels_visible_to(world.hm_b)) == {candidate_b}
+    assert can_access_channel(world.hm_a, candidate_a)
+    assert can_post_to_channel(world.hm_a, candidate_a)
+    assert not can_access_channel(world.hm_b, candidate_a)
+    assert not can_post_to_channel(world.hm_b, candidate_a)
+    assert world.hm_b not in channel_audience(candidate_a)
 
 
 def test_audience_is_every_member_who_may_view_the_job_plus_the_recruiter(
@@ -163,9 +160,7 @@ def test_audience_of_a_candidate_thread(
     """Job viewers plus the headhunter who submitted the CV; not another headhunter on the job."""
     job = JobFactory(company=company, created_by=company_ta)
     rival = RecruiterProfileFactory(nickname="Bluefin Search")
-    _assigned_channel(job, rival)
     _submitted(job, rival)
-    _assigned_channel(job, recruiter_profile)
     thread = _submitted(job, recruiter_profile).channel
     assert set(channel_audience(thread)) == {company_admin, company_ta, recruiter_user}
     assert company_hm not in channel_audience(thread)
@@ -175,25 +170,43 @@ def test_closed_job_and_rejected_candidate_still_post(
     company: Company, company_ta: User, recruiter_profile: RecruiterProfile, recruiter_user: User
 ) -> None:
     job = JobFactory(company=company, created_by=company_ta)
-    general = _assigned_channel(job, recruiter_profile)
     application = _submitted(job, recruiter_profile)
     Application.objects.filter(pk=application.pk).update(stage=Stage.REJECTED)
     Job.objects.filter(pk=job.pk).update(status=JobStatus.CLOSED)
-    for channel in (general, application.channel):
-        channel.refresh_from_db()
-        channel.job.refresh_from_db()
-        for user in (company_ta, recruiter_user):
-            assert can_post_to_channel(user, channel), (user, channel.kind)
+    channel = Channel.objects.select_related("job", "recruiter").get(application=application)
+    for user in (company_ta, recruiter_user):
+        assert can_post_to_channel(user, channel), user
 
 
-# --- A headhunter's general thread lives with their hold on the job (spec 5.4); their candidate
-# --- threads are always theirs.
+# --- The general thread of (job, headhunter) is retired: old rows stay, nobody reaches them.
 
 
-def _assigned_channel(job: Job, profile: RecruiterProfile) -> Channel:
-    """The real flow: assigning opens the (job, headhunter) general thread."""
-    JobAssignmentFactory(job=job, recruiter=profile)
-    return Channel.objects.get(job=job, recruiter=profile, application=None)
+def test_general_channel_is_out_of_reach_for_everyone(
+    team_world: TeamWorld,  # noqa: F811
+) -> None:
+    """The company admin, a member of the job's team and the headhunter who holds the job:
+    none of them lists, opens or writes in it."""
+    world = team_world
+    general = GeneralChannelFactory(job=world.job_a, recruiter=world.recruiter)
+    MessageFactory(channel=general, author=world.recruiter.user, body="About the brief")
+    candidate = world.application_a.channel
+    for user in (world.admin, world.hm_a, world.ta_publish, world.recruiter.user):
+        assert general not in channels_visible_to(user), user
+        assert candidate in channels_visible_to(user), user
+        assert not can_access_channel(user, general), user
+        assert not can_post_to_channel(user, general), user
+
+
+def test_general_channel_has_no_audience(
+    company: Company, company_admin: User, company_ta: User, recruiter_profile: RecruiterProfile
+) -> None:
+    general = GeneralChannelFactory(
+        job=JobFactory(company=company, created_by=company_ta), recruiter=recruiter_profile
+    )
+    assert channel_audience(general) == []
+
+
+# --- A headhunter's candidate threads are theirs, held job or not.
 
 
 def _submitted(job: Job, profile: RecruiterProfile) -> Application:
@@ -208,68 +221,25 @@ def _remove(job: Job, profile: RecruiterProfile) -> None:
     JobAssignment.objects.filter(job=job, recruiter=profile).update(left_at=timezone.now())
 
 
-def test_assigned_headhunter_keeps_their_channel(
-    company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User
-) -> None:
-    channel = _assigned_channel(JobFactory(company=company), recruiter_profile)
-    assert list(channels_visible_to(recruiter_user)) == [channel]
-    assert can_access_channel(recruiter_user, channel)
-    assert can_post_to_channel(recruiter_user, channel)
-    assert recruiter_user in channel_audience(channel)
-
-
-def test_removed_without_cv_loses_channel_everywhere(
+def test_removed_recruiter_keeps_their_candidate_threads(
     company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User
 ) -> None:
     job = JobFactory(company=company)
-    channel = _assigned_channel(job, recruiter_profile)
-    _remove(job, recruiter_profile)
-    assert list(channels_visible_to(recruiter_user)) == []
-    assert not can_access_channel(recruiter_user, channel)
-    assert not can_post_to_channel(recruiter_user, channel)
-    assert recruiter_user not in channel_audience(channel)
-
-
-def test_removed_recruiter_general_thread_rules(
-    company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User
-) -> None:
-    """Removed with a CV on the job: the general thread turns read-only, the CV's thread does not.
-
-    Removed with no CV on another job: that job's general thread is gone from their list and
-    from the socket audience.
-    """
-    job = JobFactory(company=company)
-    general = _assigned_channel(job, recruiter_profile)
+    JobAssignment.objects.create(job=job, recruiter=recruiter_profile)
     thread = _submitted(job, recruiter_profile).channel
-    empty_job = JobFactory(company=company)
-    lost = _assigned_channel(empty_job, recruiter_profile)
     _remove(job, recruiter_profile)
-    _remove(empty_job, recruiter_profile)
+    thread = Channel.objects.select_related("job", "recruiter__user").get(pk=thread.pk)
 
-    assert set(channels_visible_to(recruiter_user)) == {general, thread}
-    assert can_access_channel(recruiter_user, general)
-    assert not can_post_to_channel(recruiter_user, general)
-    assert recruiter_user in channel_audience(general)
+    assert list(channels_visible_to(recruiter_user)) == [thread]
     assert can_access_channel(recruiter_user, thread)
     assert can_post_to_channel(recruiter_user, thread)
     assert recruiter_user in channel_audience(thread)
-
-    assert lost not in channels_visible_to(recruiter_user)
-    assert not can_access_channel(recruiter_user, lost)
-    assert recruiter_user not in channel_audience(lost)
-
-
-def test_read_only_sentence() -> None:
-    assert GENERAL_READ_ONLY == (
-        "You are no longer assigned to this job, so this conversation is read-only."
-    )
 
 
 def test_inactive_recruiter_is_left_out_of_the_audience(
     company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User
 ) -> None:
     job = JobFactory(company=company)
-    _assigned_channel(job, recruiter_profile)
     thread = _submitted(job, recruiter_profile).channel
     User.objects.filter(pk=recruiter_user.pk).update(is_active=False)
     thread = Channel.objects.select_related("recruiter__user").get(pk=thread.pk)
@@ -280,7 +250,8 @@ def test_company_side_is_unchanged_by_a_removal(
     company: Company, company_admin: User, recruiter_profile: RecruiterProfile
 ) -> None:
     job = JobFactory(company=company)
-    channel = _assigned_channel(job, recruiter_profile)
+    JobAssignment.objects.create(job=job, recruiter=recruiter_profile)
+    channel = _submitted(job, recruiter_profile).channel
     _remove(job, recruiter_profile)
     assert list(channels_visible_to(company_admin)) == [channel]
     assert can_access_channel(company_admin, channel)
@@ -293,8 +264,33 @@ def test_headhunter_channel_filter_is_one_query_however_many_channels(
 ) -> None:
     for _ in range(3):
         job = JobFactory(company=company)
-        _assigned_channel(job, recruiter_profile)
+        GeneralChannelFactory(job=job, recruiter=recruiter_profile)
+        _submitted(job, recruiter_profile)
         _submitted(job, recruiter_profile)
     with CaptureQueriesContext(connection) as queries:
         assert len(channels_visible_to(recruiter_user)) == 6
-    assert len(queries) <= 2  # the one profile lookup, then one filtered select
+    assert len(queries) == 1
+
+
+# --- Listed means someone wrote in it: a user message, not a system line.
+
+
+def test_listed_is_visible_with_at_least_one_user_message(
+    company: Company,
+    company_admin: User,
+    recruiter_profile: RecruiterProfile,
+    recruiter_user: User,
+) -> None:
+    job = JobFactory(company=company)
+    quiet = _submitted(job, recruiter_profile).channel  # only the "submitted" line
+    talked = _submitted(job, recruiter_profile).channel
+    MessageFactory(channel=talked, author=recruiter_user)
+    MessageFactory(channel=talked, author=company_admin)  # two user lines: still one row
+    MessageFactory(channel=quiet, author=None, kind=MessageKind.SYSTEM, body="Interview summary")
+
+    for user in (company_admin, recruiter_user):
+        assert list(channels_visible_to(user).order_by("pk")) == sorted(
+            [quiet, talked], key=lambda channel: channel.pk
+        )
+        assert list(channels_listed_for(user)) == [talked]
+    assert list(channels_listed_for(None)) == []

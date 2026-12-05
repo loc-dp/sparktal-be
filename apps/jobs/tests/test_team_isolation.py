@@ -77,12 +77,10 @@ JOB_SURFACES = [
     ("get", "/api/v1/cv-exports/{export}"),
     ("get", "/api/v1/cv-exports/{export}/download"),
     # chat
+    ("get", "/api/v1/chat/channels/{channel}"),
     ("get", "/api/v1/chat/channels/{channel}/messages"),
     ("post", "/api/v1/chat/channels/{channel}/messages"),
     ("post", "/api/v1/chat/channels/{channel}/read"),
-    ("get", "/api/v1/chat/channels/{general}/messages"),
-    ("post", "/api/v1/chat/channels/{general}/messages"),
-    ("post", "/api/v1/chat/channels/{general}/read"),
     ("get", "/api/v1/chat/messages/{attachment}/attachment"),
 ]
 MEMBER_SURFACES = [
@@ -114,6 +112,7 @@ def channel_of(application: Application) -> Channel:
 
 
 def general_channel_of(application: Application) -> Channel:
+    """An old general thread of the job and headhunter: kept in the database, never listed."""
     return Channel.objects.get_or_create(
         job=application.job, recruiter=application.recruiter, application=None
     )[0]
@@ -165,7 +164,6 @@ def team_a(team_world: TeamWorld) -> dict[str, str]:
         "approval": str(approval.pk),
         "export": str(export.pk),
         "channel": str(channel.pk),
-        "general": str(general_channel_of(application).pk),
         "comment": str(comment.pk),
         "attachment": str(attachment.pk),
         "member": str(world.hm_a.membership.pk),
@@ -218,6 +216,9 @@ def test_lists_exclude_other_team(
     client_for: ClientFor,
 ) -> None:
     world = team_world
+    MessageFactory(
+        channel=channel_of(application_b), author=world.recruiter.user
+    )  # a listed thread
     team_a_markers = [
         *team_a.values(),
         world.job_a.title,
@@ -260,7 +261,6 @@ def test_lists_exclude_other_team(
     assert hm_b.get("/api/v1/company/talent-pool").json()["count"] == 1
     assert {row["id"] for row in hm_b.get("/api/v1/chat/channels").json()} == {
         str(channel_of(application_b).pk),
-        str(general_channel_of(application_b).pk),
     }
     assert hm_b.get("/api/v1/approval-requests/waiting").json() == []
 

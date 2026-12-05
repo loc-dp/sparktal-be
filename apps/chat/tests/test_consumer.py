@@ -134,8 +134,32 @@ async def test_event_reaches_job_viewers_and_the_recruiter_only() -> None:
         event = await sockets[name].receive_json_from(timeout=3)
         assert event["channel_id"] == str(thread.id)
         assert event["message"]["application"]["id"] == str(thread.application_id)
+        assert event["message"]["kind"] == "user"
     assert await sockets["rival"].receive_nothing(timeout=0.5) is True
     for socket in sockets.values():
+        await socket.disconnect()
+
+
+async def test_a_message_in_a_general_channel_reaches_nobody() -> None:
+    """An old general thread has no audience, so even a broadcast of one of its messages (no
+    endpoint writes there any more) sends no socket event, to the company side or the headhunter
+    who holds the job."""
+    from apps.chat.events import broadcast_message
+    from apps.chat.tests.factories import GeneralChannelFactory, MessageFactory
+
+    world = await database_sync_to_async(build_world)()
+    ta, recruiter, thread = world["ta"], world["recruiter"], world["channel"]
+
+    def write_in_general() -> None:
+        general = GeneralChannelFactory(job=thread.job, recruiter=recruiter)
+        broadcast_message(MessageFactory(channel=general, author=recruiter.user, body="Hello"))
+
+    sockets = [await connect_as(ta), await connect_as(recruiter.user)]
+    for socket in sockets:
+        assert (await socket.connect())[0] is True
+    await database_sync_to_async(write_in_general)()
+    for socket in sockets:
+        assert await socket.receive_nothing(timeout=0.5) is True
         await socket.disconnect()
 
 

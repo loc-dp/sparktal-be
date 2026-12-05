@@ -80,7 +80,6 @@ DETAIL_KEYS = {
 RECRUITER_ONLY = {
     "joined",
     "submitted_count",
-    "channel_id",
     "created_at",
     # A headhunter reads the bounty as a commission; Sparktal reads the bounty itself.
     "commission_estimate",

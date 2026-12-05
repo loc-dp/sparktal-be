@@ -58,7 +58,7 @@ def test_marketplace_shows_the_commission_not_the_bounty(
         assert not {"bounty_type", "bounty_pct", "bounty_amount"} & set(body)
 
 
-def test_join_leave_rejoin_keeps_one_assignment_and_channel(
+def test_join_leave_rejoin_keeps_one_assignment_and_opens_no_channel(
     client_for: Callable[[User], APIClient],
     recruiter_user: User,
     recruiter_profile: RecruiterProfile,
@@ -73,7 +73,10 @@ def test_join_leave_rejoin_keeps_one_assignment_and_channel(
     assert first.status_code == 201
     assert second.status_code == 200
     assert first.json() == second.json()
-    assert client.get(f"{JOBS}/{job.id}").json()["joined"] is True
+    assert set(first.json()) == {"assignment_id", "joined"}
+    detail = client.get(f"{JOBS}/{job.id}").json()
+    assert detail["joined"] is True
+    assert "channel_id" not in detail
 
     left = client.post(leave_url, {}, format="json")
     assert left.status_code == 200
@@ -81,7 +84,7 @@ def test_join_leave_rejoin_keeps_one_assignment_and_channel(
     assert client.get(f"{JOBS}/{job.id}").json()["joined"] is False
     assert client.post(join_url, {}, format="json").status_code == 200
     assert JobAssignment.objects.filter(job=job, recruiter=recruiter_profile).count() == 1
-    assert Channel.objects.get(job=job, recruiter=recruiter_profile).messages.count() == 1
+    assert not Channel.objects.filter(job=job).exists()
 
 
 def test_pending_recruiter_is_refused(

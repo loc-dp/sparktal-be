@@ -5,23 +5,22 @@ from typing import Any
 
 import pytest
 from django.db import connection, transaction
+from django.utils import timezone
 
+from apps.accounts.tests.factories import UserFactory
 from apps.candidates.models import Application
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
-from apps.chat.models import Channel, MessageKind
-from apps.chat.signals import ensure_candidate_channel, ensure_channel
+from apps.chat.models import Channel, Message, MessageKind
+from apps.chat.signals import ensure_candidate_channel
 from apps.companies.models import Company
 from apps.hiring import discussion
-from apps.jobs.models import Job
+from apps.jobs.distribution import assign_recruiters, join_job
+from apps.jobs.models import JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
-
-
-def _general(job: Job, recruiter: RecruiterProfile) -> Channel:
-    return Channel.objects.get(job=job, recruiter=recruiter, application=None)
 
 
 def test_submitting_a_cv_opens_the_candidate_thread(
@@ -38,23 +37,25 @@ def test_submitting_a_cv_opens_the_candidate_thread(
     assert message.kind == MessageKind.SYSTEM
     assert message.body == f"{recruiter_profile.nickname} submitted Phạm Minh Quân"
     assert message.application == application
-    general = _general(job, recruiter_profile)
-    assert [m.body for m in general.messages.all()] == [
-        f"{recruiter_profile.nickname} joined this job"
-    ]
+    assert list(Channel.objects.filter(job=job, recruiter=recruiter_profile)) == [thread]
 
 
-def test_assignment_opens_the_general_thread(
+def test_assigning_a_recruiter_creates_no_channel_and_no_message(
     company: Company, recruiter_profile: RecruiterProfile
 ) -> None:
-    job = JobFactory(company=company)
-    JobAssignmentFactory(job=job, recruiter=recruiter_profile)
-    channel = Channel.objects.get(job=job, recruiter=recruiter_profile)
-    assert channel.kind == "general"
-    message = channel.messages.get()
-    assert message.kind == MessageKind.SYSTEM
-    assert message.application is None
-    assert message.body == f"{recruiter_profile.nickname} joined this job"
+    """Every way onto a job: the model itself, Sparktal assigning, and a join (or a rejoin)."""
+    held = JobFactory(company=company)
+    JobAssignmentFactory(job=held, recruiter=recruiter_profile)
+    live = JobFactory(company=company, status=JobStatus.ACTIVE)
+    assign_recruiters(live, actor=UserFactory(is_staff=True), recruiters=[recruiter_profile])
+    joined = JobFactory(company=company)
+    join_job(joined, recruiter_profile)
+    JobAssignment.objects.filter(job=joined).update(left_at=timezone.now())
+    join_job(joined, recruiter_profile)
+
+    assert JobAssignment.objects.filter(recruiter=recruiter_profile, left_at=None).count() == 3
+    assert not Channel.objects.exists()
+    assert not Message.objects.exists()
 
 
 def test_each_application_gets_its_own_thread(
@@ -85,29 +86,6 @@ def test_two_recruiters_on_one_job_get_two_channels(company: Company) -> None:
     assert Channel.objects.filter(job=job).count() == 2
 
 
-def test_ensure_channel_is_the_general_thread_beside_candidate_threads(
-    company: Company, recruiter_profile: RecruiterProfile
-) -> None:
-    job = JobFactory(company=company)
-    JobAssignmentFactory(job=job, recruiter=recruiter_profile)
-    ApplicationFactory(job=job, recruiter=recruiter_profile)
-    ApplicationFactory(job=job, recruiter=recruiter_profile)
-    channel, created = ensure_channel(job, recruiter_profile)
-    assert not created
-    assert channel == _general(job, recruiter_profile)
-
-
-def test_ensure_channel_opens_a_general_thread_when_only_candidate_threads_exist(
-    company: Company, recruiter_profile: RecruiterProfile
-) -> None:
-    job = JobFactory(company=company)
-    application = ApplicationFactory(job=job, recruiter=recruiter_profile)
-    channel, created = ensure_channel(job, recruiter_profile)
-    assert created
-    assert channel.kind == "general"
-    assert channel != application.channel
-
-
 def test_ensure_candidate_channel_reuses_the_thread(
     company: Company, recruiter_profile: RecruiterProfile
 ) -> None:
@@ -127,7 +105,7 @@ def test_stage_change_message_lands_in_the_candidate_thread(
     assert message.channel == application.channel
     assert message.application == application
     assert message.kind == MessageKind.SYSTEM
-    assert not _general(job, recruiter_profile).messages.filter(body="Moved to Screen").exists()
+    assert list(Channel.objects.filter(job=job)) == [application.channel]
 
 
 # --- Two callers make the same thread at once (plan Review Focus 2).
@@ -202,18 +180,3 @@ def test_ensure_candidate_channel_is_race_safe(monkeypatch: pytest.MonkeyPatch) 
     thread = Channel.objects.get(application=application)
     assert sorted(m.body for m in thread.messages.all()) == ["Hi", "Moved to Screen"]
     assert ensure_candidate_channel(application) == (thread, False)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_ensure_channel_is_race_safe() -> None:
-    job, recruiter = JobFactory(), RecruiterProfileFactory()
-    ApplicationFactory(job=job, recruiter=recruiter)  # a candidate thread must not get in the way
-    seen: list[tuple[Channel, bool]] = []
-
-    _race(
-        lambda: seen.append(ensure_channel(job, recruiter)),
-        lambda: seen.append(ensure_channel(job, recruiter)),
-    )
-
-    general = Channel.objects.get(job=job, recruiter=recruiter, application=None)
-    assert sorted(seen, key=lambda pair: pair[1]) == [(general, False), (general, True)]

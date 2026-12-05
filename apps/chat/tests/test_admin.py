@@ -7,7 +7,7 @@ from apps.accounts.models import User
 from apps.candidates.tests.factories import ApplicationFactory
 from apps.chat.models import Channel
 from apps.chat.signals import ensure_candidate_channel
-from apps.chat.tests.factories import ChannelFactory
+from apps.chat.tests.factories import GeneralChannelFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +24,7 @@ def staff_client(db: None) -> Client:
 
 def _make_threads(count: int) -> None:
     for _ in range(count):
-        ChannelFactory()
+        GeneralChannelFactory()
         ensure_candidate_channel(ApplicationFactory())
 
 
@@ -49,3 +49,11 @@ def test_a_candidate_thread_opens_in_admin(staff_client: Client) -> None:
     thread = ensure_candidate_channel(ApplicationFactory())[0]
     assert Channel.objects.get(pk=thread.pk).application is not None
     assert staff_client.get(f"/admin/chat/channel/{thread.pk}/change/").status_code == 200
+
+
+def test_an_old_general_thread_stays_visible_to_staff(staff_client: Client) -> None:
+    """Retired from the API, not from the admin: staff still list and open the old rows."""
+    general = GeneralChannelFactory()
+    listed = staff_client.get("/admin/chat/channel/")
+    assert str(general.pk) in listed.content.decode()
+    assert staff_client.get(f"/admin/chat/channel/{general.pk}/change/").status_code == 200

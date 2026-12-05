@@ -24,10 +24,8 @@ from apps.accounts.models import User
 from apps.accounts.tests.factories import UserFactory
 from apps.candidates.models import Application
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
-from apps.chat import signals as chat_signals
 from apps.chat.models import Channel
 from apps.core.testing.pdf import make_pdf
-from apps.jobs import api as jobs_api
 from apps.jobs import distribution
 from apps.jobs.access import (
     can_submit_to_job,
@@ -196,9 +194,8 @@ def test_marketplace_join_twice_is_one_assignment(
 
     assert (first.status_code, second.status_code) == (201, 200)
     assert JobAssignment.objects.filter(job=job, recruiter=recruiter_profile).count() == 1
-    channel = Channel.objects.get(job=job, recruiter=recruiter_profile)
     assert first.json() == second.json()
-    assert first.json()["channel_id"] == str(channel.id)
+    assert "channel_id" not in first.json()
 
 
 def test_leave_direct_only_job(
@@ -398,38 +395,20 @@ def test_joined_job_without_a_bounty_refuses_submissions(
 # --- the join path ---------------------------------------------------------------------
 
 
-def test_marketplace_join_ensures_the_channel_once_in_the_service_and_not_in_the_view(
-    client_for: ClientFor,
-    recruiter_user: User,
-    recruiter_profile: RecruiterProfile,
-    monkeypatch: pytest.MonkeyPatch,
+def test_marketplace_join_opens_no_channel(
+    client_for: ClientFor, recruiter_user: User, recruiter_profile: RecruiterProfile
 ) -> None:
-    """A first join ensures the channel twice, both outside the view; the view adds none.
-
-    The new assignment's post_save signal (which also posts the "joined" message) is the first
-    and `join_job` is the second, the one that also covers a rejoin. Before this task the view
-    made a third call just to read the channel id back.
-    """
-    calls = {"signal": 0, "join_job": 0, "view": 0}
-    real = chat_signals.ensure_channel
-
-    def spy(name: str) -> Callable[[Job, RecruiterProfile], Any]:
-        def counted(job: Job, recruiter: RecruiterProfile) -> Any:
-            calls[name] += 1
-            return real(job, recruiter)
-
-        return counted
-
-    monkeypatch.setattr(chat_signals, "ensure_channel", spy("signal"))
-    monkeypatch.setattr(distribution, "ensure_channel", spy("join_job"))
-    # Fails if the view ever imports and calls it again (it has no such name today).
-    monkeypatch.setattr(jobs_api, "ensure_channel", spy("view"), raising=False)
+    """Joining used to open a general chat thread with a "joined" line; it opens nothing now."""
     job = cast(Job, JobFactory())
 
     response = client_for(recruiter_user).post(f"{JOBS}/{job.id}/join", {}, format="json")
 
     assert response.status_code == 201
-    assert calls == {"signal": 1, "join_job": 1, "view": 0}
+    assert response.json() == {
+        "assignment_id": str(JobAssignment.objects.get(job=job, recruiter=recruiter_profile).pk),
+        "joined": True,
+    }
+    assert not Channel.objects.filter(job=job).exists()
 
 
 def test_marketplace_join_of_an_unknown_job_is_404(

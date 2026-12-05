@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from apps.candidates.models import Application
 from apps.chat.models import Channel, Message, MessageKind
-from apps.chat.signals import ensure_candidate_channel, ensure_channel
+from apps.chat.signals import ensure_candidate_channel
 from apps.core.seed import (
     DEMO_EMAILS,
     SeedContext,
@@ -14,11 +14,9 @@ from apps.core.seed import (
     register_seeder,
 )
 from apps.core.testing.pdf import make_pdf
-from apps.jobs.models import JobAssignment
 
 # (hours ago, author, body, quote source, quote text, attachment name, candidate it is about).
-# A message about a candidate is posted in that candidate's thread; an empty last field means the
-# general thread of the job and headhunter.
+# Each message is posted in the thread of the candidate it is about: chat is candidate threads only.
 type MessageSpec = tuple[int, str, str, str, str, str, str]
 
 NORTHSTAR: list[MessageSpec] = [
@@ -77,7 +75,7 @@ NORTHSTAR: list[MessageSpec] = [
         "",
         "",
         "",
-        "",
+        "Phạm Minh Quân",
     ),
     (
         3,
@@ -86,7 +84,7 @@ NORTHSTAR: list[MessageSpec] = [
         "",
         "",
         "",
-        "",
+        "Phạm Minh Quân",
     ),
 ]
 
@@ -137,7 +135,7 @@ BLUEFIN: list[MessageSpec] = [
         "",
         "",
         "",
-        "",
+        "Đặng Khánh Vy",
     ),
     (
         9,
@@ -146,7 +144,7 @@ BLUEFIN: list[MessageSpec] = [
         "",
         "",
         "",
-        "",
+        "Đặng Khánh Vy",
     ),
 ]
 
@@ -173,20 +171,20 @@ ATLAS: list[MessageSpec] = [
     (
         8,
         "atlas",
-        "Quick question on the brief: is remote work from Da Nang acceptable for this role?",
+        "Quick question: would remote work from Da Nang be acceptable for Tuấn?",
         "",
         "",
         "",
-        "",
+        "Bùi Anh Tuấn",
     ),
     (
         7,
         "maianh.tran@velapay.vn",
-        "Hybrid from Da Nang works if the candidate can be in Ho Chi Minh City one week a month.",
+        "Hybrid from Da Nang works if he can be in Ho Chi Minh City one week a month.",
         "",
         "",
         "",
-        "",
+        "Bùi Anh Tuấn",
     ),
 ]
 
@@ -230,15 +228,12 @@ def _post(ctx: SeedContext, channel: Channel, spec: MessageSpec) -> None:
 
 
 def _backdate_system_messages(channel: Channel, ceiling: datetime | None = None) -> None:
-    """Date "submitted" and "joined" lines when they happened, not when the seeder ran.
+    """Date "submitted" lines when they happened, not when the seeder ran.
 
     `ceiling` keeps them before the scripted human conversation of a channel."""
-    joined = JobAssignment.objects.filter(job=channel.job, recruiter=channel.recruiter).first()
     for message in channel.messages.filter(kind=MessageKind.SYSTEM).select_related("application"):
         if message.application is not None:
             happened = message.application.submitted_at
-        elif joined is not None:
-            happened = joined.joined_at
         else:
             happened = message.created_at
         if ceiling is not None:
@@ -262,14 +257,12 @@ def seed(ctx: SeedContext) -> None:
         for app in ctx.refs["applications"]
         if app.job_id == job.pk
     }
-    channels: dict[str, Channel] = {}
     scripted: list[UUID] = []
 
     for key, script in (("northstar", NORTHSTAR), ("bluefin", BLUEFIN), ("atlas", ATLAS)):
         recruiter = ctx.refs["recruiters"][RECRUITER_KEYS[key]]
-        general, _ = ensure_channel(job, recruiter)
-        threads: dict[str, Channel] = {"": general}
-        for about in {spec[-1] for spec in script if spec[-1]}:
+        threads: dict[str, Channel] = {}
+        for about in {spec[-1] for spec in script}:
             application = applications[(recruiter.nickname, about)]
             threads[about], _ = ensure_candidate_channel(application)
         for thread in threads.values():
@@ -279,16 +272,12 @@ def seed(ctx: SeedContext) -> None:
         for thread in threads.values():
             _refresh_last_message(thread)
         scripted += [thread.pk for thread in threads.values()]
-        general.refresh_from_db()
-        channels[f"{job.title} · {recruiter.nickname}"] = general
 
     for channel in Channel.objects.filter(recruiter__user__email__in=DEMO_EMAILS).exclude(
         pk__in=scripted
     ):
         _backdate_system_messages(channel)
         _refresh_last_message(channel)
-
-    ctx.refs["channels"] = channels
 
 
 @register_resetter(order=70)

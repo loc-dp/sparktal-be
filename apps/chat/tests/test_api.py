@@ -1,24 +1,26 @@
 # mypy: disable-error-code="no-untyped-def,type-arg"
 
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
+from uuid import uuid4
 
 import pytest
 from django.core.files.base import ContentFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
-from apps.chat.access import GENERAL_READ_ONLY, can_post_to_channel
 from apps.chat.models import Channel, ChannelRead, Message, MessageKind
-from apps.chat.tests.factories import ChannelFactory, MessageFactory
+from apps.chat.tests.factories import ChannelFactory, GeneralChannelFactory, MessageFactory
 from apps.companies.models import Company
 from apps.core.testing.pdf import make_pdf
 from apps.jobs.models import JobAssignment
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
 CHANNELS = "/api/v1/chat/channels"
@@ -54,7 +56,9 @@ def test_hiring_manager_sees_only_their_teams_job_channels(
     client_for, company: Company, company_hm: User
 ) -> None:
     ours = ChannelFactory(job=JobFactory(company=company, team=company_hm.membership.team))
-    ChannelFactory(job=JobFactory(company=company))
+    other = ChannelFactory(job=JobFactory(company=company))
+    MessageFactory(channel=ours)
+    MessageFactory(channel=other)
     body = client_for(company_hm).get(CHANNELS).json()
     assert [row["id"] for row in body] == [str(ours.id)]
 
@@ -66,7 +70,9 @@ def test_recruiter_sees_only_their_channels(
     recruiter_profile: RecruiterProfile,
 ) -> None:
     mine = ChannelFactory(job=JobFactory(company=company), recruiter=recruiter_profile)
-    ChannelFactory(job=JobFactory(company=company))
+    other = ChannelFactory(job=JobFactory(company=company))
+    MessageFactory(channel=mine)
+    MessageFactory(channel=other)
     body = client_for(recruiter_user).get(CHANNELS).json()
     assert [row["id"] for row in body] == [str(mine.id)]
     assert body[0]["company"]["name"] == company.name
@@ -216,54 +222,78 @@ def test_foreign_post_creates_nothing(
     assert Message.objects.count() == 0
 
 
-# --- A headhunter removed from a job (assign-01 final review).
+# --- The general thread of (job, headhunter) is retired: old rows stay, nobody reaches them.
 
 
-def _removed_channel(
-    company: Company, profile: RecruiterProfile, *, with_cv: bool
-) -> tuple[Any, Any]:
-    job = JobFactory(company=company)
-    JobAssignmentFactory(job=job, recruiter=profile)
-    channel = Channel.objects.get(job=job, recruiter=profile)
-    message = MessageFactory(channel=channel, author=None, kind=MessageKind.SYSTEM, body="hello")
-    if with_cv:
-        ApplicationFactory(job=job, candidate=CandidateFactory(owner=profile))
-    JobAssignment.objects.filter(job=job, recruiter=profile).update(left_at=timezone.now())
-    return channel, message
-
-
-def test_removed_without_cv_gets_an_empty_list_and_404s(
-    client_for, company: Company, recruiter_user: User, recruiter_profile: RecruiterProfile
+def test_general_channel_is_404_everywhere(
+    client_for,
+    company: Company,
+    company_admin: User,
+    company_hm: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
 ) -> None:
-    channel, message = _removed_channel(company, recruiter_profile, with_cv=False)
-    client = client_for(recruiter_user)
-    assert client.get(CHANNELS).json() == []
-    assert client.get(f"{CHANNELS}/{channel.id}/messages").status_code == 404
-    posted = client.post(f"{CHANNELS}/{channel.id}/messages", {"body": "hi"}, format="multipart")
-    assert posted.status_code == 404
-    assert client.post(f"{CHANNELS}/{channel.id}/read").status_code == 404
-    assert Message.objects.filter(channel=channel, author=recruiter_user).count() == 0
-    assert message.pk
-
-
-def test_removed_with_cv_still_reads_the_channel(
-    client_for, company: Company, recruiter_user: User, recruiter_profile: RecruiterProfile
-) -> None:
-    channel, _ = _removed_channel(company, recruiter_profile, with_cv=True)
-    thread = Channel.objects.get(
-        job=channel.job, recruiter=recruiter_profile, application__isnull=False
+    """The company admin, a member of the job's team and the headhunter who holds the job."""
+    job = JobFactory(company=company, team=company_hm.membership.team)
+    general = GeneralChannelFactory(job=job, recruiter=recruiter_profile)
+    attachment = MessageFactory(
+        channel=general,
+        author=recruiter_user,
+        body="",
+        attachment=pdf_upload(),
+        attachment_name="CV.pdf",
+        attachment_size=120,
     )
-    client = client_for(recruiter_user)
-    rows = {row["id"]: row for row in client.get(CHANNELS).json()}
-    assert set(rows) == {str(channel.id), str(thread.id)}
-    assert rows[str(channel.id)]["can_post"] is False
-    assert rows[str(thread.id)]["can_post"] is True
-    page = client.get(f"{CHANNELS}/{channel.id}/messages")
-    assert page.status_code == 200
-    assert "hello" in str(page.json())
+    thread = ChannelFactory(job=job, recruiter=recruiter_profile)
+    MessageFactory(channel=thread)
+    written = Message.objects.count()
+    for user in (company_admin, company_hm, recruiter_user):
+        client = client_for(user)
+        listed = client.get(CHANNELS)
+        assert [row["id"] for row in listed.json()] == [str(thread.id)], user
+        assert str(general.id) not in listed.content.decode(), user
+        assert client.get(f"{CHANNELS}/{general.id}").status_code == 404
+        assert client.get(f"{CHANNELS}/{general.id}/messages").status_code == 404
+        posted = client.post(
+            f"{CHANNELS}/{general.id}/messages", {"body": "hi"}, format="multipart"
+        )
+        assert posted.status_code == 404, user
+        assert client.post(f"{CHANNELS}/{general.id}/read", {}, format="json").status_code == 404
+        assert client.get(f"/api/v1/chat/messages/{attachment.id}/attachment").status_code == 404
+    assert Message.objects.count() == written
+    assert not ChannelRead.objects.filter(channel=general).exists()
 
 
-# --- One thread per submitted candidate, one general thread per job and headhunter.
+def test_channel_payload_has_no_kind_or_can_post(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    application, thread = _candidate_thread(job, recruiter_profile)
+    MessageFactory(channel=thread)
+    for user in (company_ta, recruiter_user):
+        rows = client_for(user).get(CHANNELS).json()
+        assert [row["id"] for row in rows] == [str(thread.id)]
+        assert set(rows[0]) == {
+            "id",
+            "application",
+            "job",
+            "company",
+            "recruiter",
+            "unread_count",
+            "last_message_at",
+            "last_message",
+        }
+        assert rows[0]["application"] == {
+            "id": str(application.id),
+            "candidate_name": "Lê Thu Trang",
+        }
+
+
+# --- One thread per submitted candidate.
 
 
 def _candidate_thread(job: Any, recruiter: RecruiterProfile, name: str = "Lê Thu Trang") -> Any:
@@ -274,31 +304,15 @@ def _candidate_thread(job: Any, recruiter: RecruiterProfile, name: str = "Lê Th
     return application, Channel.objects.get(application=application)
 
 
-def test_channel_rows_carry_kind_and_candidate(
-    client_for, company: Company, company_ta: User, recruiter_profile: RecruiterProfile
-) -> None:
-    job = JobFactory(company=company, created_by=company_ta)
-    JobAssignmentFactory(job=job, recruiter=recruiter_profile)
-    application, thread = _candidate_thread(job, recruiter_profile)
-    general = Channel.objects.get(job=job, recruiter=recruiter_profile, application=None)
-    rows = {row["id"]: row for row in client_for(company_ta).get(CHANNELS).json()}
-    assert rows[str(thread.id)]["kind"] == "candidate"
-    assert rows[str(thread.id)]["application"] == {
-        "id": str(application.id),
-        "candidate_name": "Lê Thu Trang",
-    }
-    assert rows[str(general.id)]["kind"] == "general"
-    assert rows[str(general.id)]["application"] is None
-    assert all(row["can_post"] is True for row in rows.values())
-
-
-def test_other_recruiters_channel_is_404_everywhere(
+def test_other_recruiters_candidate_thread_is_404(
     client_for, company: Company, recruiter_user: User, recruiter_profile: RecruiterProfile
 ) -> None:
     job = JobFactory(company=company)
     JobAssignmentFactory(job=job, recruiter=recruiter_profile)
+    _, mine = _candidate_thread(job, recruiter_profile, "Phạm Minh Quân")
     rival = JobAssignmentFactory(job=job).recruiter
     _, theirs = _candidate_thread(job, rival)
+    MessageFactory(channel=mine)
     message = MessageFactory(
         channel=theirs,
         body="",
@@ -307,8 +321,8 @@ def test_other_recruiters_channel_is_404_everywhere(
         attachment_size=120,
     )
     client = client_for(recruiter_user)
-    assert client.get(CHANNELS).json() != []
-    assert str(theirs.id) not in str(client.get(CHANNELS).json())
+    assert [row["id"] for row in client.get(CHANNELS).json()] == [str(mine.id)]
+    assert client.get(f"{CHANNELS}/{theirs.id}").status_code == 404
     assert client.get(f"{CHANNELS}/{theirs.id}/messages").status_code == 404
     posted = client.post(f"{CHANNELS}/{theirs.id}/messages", {"body": "hi"}, format="multipart")
     assert posted.status_code == 404
@@ -317,20 +331,22 @@ def test_other_recruiters_channel_is_404_everywhere(
     assert not Message.objects.filter(channel=theirs, author=recruiter_user).exists()
 
 
-def test_removed_recruiter_cannot_post_in_general(
+def test_candidate_thread_of_a_removed_recruiter_still_accepts_messages(
     client_for, company: Company, recruiter_user: User, recruiter_profile: RecruiterProfile
 ) -> None:
-    general, _ = _removed_channel(company, recruiter_profile, with_cv=True)
-    thread = Channel.objects.get(
-        job=general.job, recruiter=recruiter_profile, application__isnull=False
+    job = JobFactory(company=company)
+    JobAssignmentFactory(job=job, recruiter=recruiter_profile)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    MessageFactory(channel=thread)
+    JobAssignment.objects.filter(job=job, recruiter=recruiter_profile).update(
+        left_at=timezone.now()
     )
     client = client_for(recruiter_user)
-    refused = client.post(f"{CHANNELS}/{general.id}/messages", {"body": "hi"}, format="multipart")
-    assert refused.status_code == 403
-    assert refused.json()["detail"] == GENERAL_READ_ONLY
-    assert not Message.objects.filter(channel=general, author=recruiter_user).exists()
+    assert [row["id"] for row in client.get(CHANNELS).json()] == [str(thread.id)]
     posted = client.post(f"{CHANNELS}/{thread.id}/messages", {"body": "hi"}, format="multipart")
     assert posted.status_code == 201
+    assert Message.objects.filter(channel=thread, author=recruiter_user, body="hi").exists()
+    assert client.post(f"{CHANNELS}/{thread.id}/read", {}, format="json").status_code == 200
 
 
 def test_message_in_candidate_thread_is_tagged(
@@ -344,11 +360,6 @@ def test_message_in_candidate_thread_is_tagged(
     assert response.status_code == 201
     assert response.json()["application"]["id"] == str(application.id)
     assert Message.objects.get(pk=response.json()["id"]).application == application
-    general = ChannelFactory(job=job)
-    untagged = client_for(company_ta).post(
-        f"{CHANNELS}/{general.id}/messages", {"body": "Hello"}, format="multipart"
-    )
-    assert untagged.json()["application"] is None
 
 
 def test_unread_counts_are_per_thread(
@@ -361,11 +372,11 @@ def test_unread_counts_are_per_thread(
         MessageFactory(channel=thread, author=recruiter_profile.user)
     client = client_for(company_ta)
     unread = {row["id"]: row["unread_count"] for row in client.get(CHANNELS).json()}
-    assert unread[str(first.id)] == unread[str(second.id)] == 2  # the submission line and the text
+    assert unread[str(first.id)] == unread[str(second.id)] == 1  # the text, not the submission line
     client.post(f"{CHANNELS}/{first.id}/read", {}, format="json")
     unread = {row["id"]: row["unread_count"] for row in client.get(CHANNELS).json()}
     assert unread[str(first.id)] == 0
-    assert unread[str(second.id)] == 2
+    assert unread[str(second.id)] == 1
 
 
 def test_discussion_is_the_candidate_thread(
@@ -408,26 +419,6 @@ def test_discussion_makes_the_thread_on_first_use(
     assert page["results"] == []
 
 
-def test_a_rejoining_headhunter_with_a_candidate_thread_gets_the_general_channel(
-    client_for,
-    settings: Any,
-    company: Company,
-    recruiter_user: User,
-    recruiter_profile: RecruiterProfile,
-) -> None:
-    settings.MARKETPLACE_ENABLED = True
-    job = JobFactory(company=company, status="active", on_marketplace=True)
-    JobAssignmentFactory(job=job, recruiter=recruiter_profile)
-    _candidate_thread(job, recruiter_profile)
-    JobAssignment.objects.filter(job=job, recruiter=recruiter_profile).update(
-        left_at=timezone.now()
-    )
-    response = client_for(recruiter_user).post(f"/api/v1/marketplace/jobs/{job.id}/join")
-    assert response.status_code in (200, 201), response.content
-    general = Channel.objects.get(job=job, recruiter=recruiter_profile, application=None)
-    assert response.json()["channel_id"] == str(general.id)
-
-
 def test_channel_list_costs_the_same_however_many_threads(
     client_for,
     company: Company,
@@ -435,15 +426,15 @@ def test_channel_list_costs_the_same_however_many_threads(
     recruiter_user: User,
     recruiter_profile: RecruiterProfile,
 ) -> None:
-    """`can_post` and the newest message come in bulk, so a longer list is not a slower one."""
+    """The newest message comes in bulk, so a longer list is not a slower one."""
 
-    def thread_pair(title: str) -> None:
+    def thread_on_a_new_job(title: str) -> None:
         job = JobFactory(company=company, created_by=company_ta, title=title)
         JobAssignmentFactory(job=job, recruiter=recruiter_profile)
         _, thread = _candidate_thread(job, recruiter_profile)
         MessageFactory(channel=thread, author=recruiter_user)
 
-    thread_pair("Job 1")
+    thread_on_a_new_job("Job 1")
     clients = {"headhunter": client_for(recruiter_user), "company": client_for(company_ta)}
 
     def cost(client: Any) -> int:
@@ -453,21 +444,279 @@ def test_channel_list_costs_the_same_however_many_threads(
 
     before = {name: cost(client) for name, client in clients.items()}
     for number in range(2, 5):
-        thread_pair(f"Job {number}")
+        thread_on_a_new_job(f"Job {number}")
     for name, client in clients.items():
-        assert len(client.get(CHANNELS).json()) == 8
+        assert len(client.get(CHANNELS).json()) == 4
         assert cost(client) == before[name], name
 
 
-def test_can_post_on_the_list_matches_the_access_rule(
-    client_for, company: Company, recruiter_user: User, recruiter_profile: RecruiterProfile
+# --- The list holds only threads someone wrote in; any reachable thread opens by id.
+
+
+def _system_line(thread: Channel, body: str = "Interview summary") -> Message:
+    return cast(
+        Message,
+        MessageFactory(channel=thread, author=None, kind=MessageKind.SYSTEM, body=body),
+    )
+
+
+def test_thread_with_only_system_lines_is_not_listed(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
 ) -> None:
-    _removed_channel(company, recruiter_profile, with_cv=True)
-    held = JobFactory(company=company)
-    JobAssignmentFactory(job=held, recruiter=recruiter_profile)
-    _candidate_thread(held, recruiter_profile)
-    rows = client_for(recruiter_user).get(CHANNELS).json()
-    assert len(rows) == 4
-    for row in rows:
-        channel = Channel.objects.select_related("job", "recruiter").get(pk=row["id"])
-        assert row["can_post"] is can_post_to_channel(recruiter_user, channel), row["kind"]
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)  # the "submitted" line
+    _system_line(thread)  # an interview summary
+    assert thread.messages.filter(kind=MessageKind.SYSTEM).count() == 2
+    for user in (company_ta, recruiter_user):
+        assert client_for(user).get(CHANNELS).json() == [], user
+
+
+def test_first_user_message_lists_the_thread_for_both_sides(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    company_side, recruiter_side = client_for(company_ta), client_for(recruiter_user)
+    assert company_side.get(CHANNELS).json() == []
+
+    posted = company_side.post(
+        f"{CHANNELS}/{thread.id}/messages", {"body": "Hello"}, format="multipart"
+    )
+    assert posted.status_code == 201
+
+    company_rows = company_side.get(CHANNELS).json()
+    recruiter_rows = recruiter_side.get(CHANNELS).json()
+    assert [row["id"] for row in company_rows] == [str(thread.id)]
+    assert [row["id"] for row in recruiter_rows] == [str(thread.id)]
+    assert recruiter_rows[0]["unread_count"] == 1  # the text, not the "submitted" line
+    assert recruiter_rows[0]["last_message"]["body"] == "Hello"
+    assert company_rows[0]["unread_count"] == 0  # their own text, and the "submitted" line, no
+
+
+def test_system_line_after_a_user_message_keeps_it_listed_and_counts_unread(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    MessageFactory(channel=thread, author=recruiter_user, body="Hi")
+    company_side = client_for(company_ta)
+    company_side.post(f"{CHANNELS}/{thread.id}/read", {}, format="json")
+    assert company_side.get(CHANNELS).json()[0]["unread_count"] == 0
+
+    _system_line(thread, "Interview scheduled")
+    rows = company_side.get(CHANNELS).json()
+    assert [row["id"] for row in rows] == [str(thread.id)]
+    assert rows[0]["unread_count"] == 1
+    assert rows[0]["last_message"]["body"] == "Interview scheduled"
+
+
+def test_unread_total_ignores_unlisted_threads(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    """The app's unread total is the sum of `unread_count` over the list."""
+    job = JobFactory(company=company, created_by=company_ta)
+    _, talked = _candidate_thread(job, recruiter_profile, "Lê Thu Trang")
+    _, quiet = _candidate_thread(job, recruiter_profile, "Phạm Minh Quân")
+    MessageFactory(channel=talked, author=recruiter_profile.user)
+    _system_line(quiet)
+    client = client_for(company_ta)
+    # Only system lines: not listed, and with no human line none of them is unread.
+    assert quiet.messages.count() == 2
+    rows = client.get(CHANNELS).json()
+    assert [row["id"] for row in rows] == [str(talked.id)]
+    assert sum(row["unread_count"] for row in rows) == 1  # the text; quiet's lines are not listed
+
+
+def test_retrieve_returns_an_unlisted_thread(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    application, thread = _candidate_thread(job, recruiter_profile)
+    for user in (company_ta, recruiter_user):
+        client = client_for(user)
+        assert client.get(CHANNELS).json() == []
+        response = client.get(f"{CHANNELS}/{thread.id}")
+        assert response.status_code == 200, user
+        body = response.json()
+        assert body["id"] == str(thread.id)
+        assert body["application"] == {"id": str(application.id), "candidate_name": "Lê Thu Trang"}
+        assert body["unread_count"] == 0  # only the "submitted" line: nobody has written yet
+        assert body["last_message"]["kind"] == "system"
+        assert set(body) == {
+            "id",
+            "application",
+            "job",
+            "company",
+            "recruiter",
+            "unread_count",
+            "last_message_at",
+            "last_message",
+        }
+
+
+def test_retrieve_unread_count_follows_the_read_marker(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    client = client_for(company_ta)
+    assert client.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 0
+
+    MessageFactory(channel=thread, author=recruiter_user, body="Hi")
+    assert client.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 1
+
+    assert client.post(f"{CHANNELS}/{thread.id}/read", {}, format="json").status_code == 200
+    assert client.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 0
+
+
+def test_retrieve_matches_the_list_row_of_a_listed_thread(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    MessageFactory(channel=thread, author=recruiter_user, body="Hi")
+    client = client_for(company_ta)
+    [row] = client.get(CHANNELS).json()
+    assert client.get(f"{CHANNELS}/{thread.id}").json() == row
+
+
+def test_retrieve_is_404_for_a_stranger_and_for_a_general_channel(
+    client_for,
+    company: Company,
+    company_ta: User,
+    company_hm: User,
+    other_company_admin: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    other_headhunter = RecruiterProfileFactory()
+    general = GeneralChannelFactory(job=job, recruiter=recruiter_profile)
+    for user in (other_company_admin, company_hm, other_headhunter.user):
+        assert client_for(user).get(f"{CHANNELS}/{thread.id}").status_code == 404, user
+    for user in (company_ta, recruiter_user):
+        assert client_for(user).get(f"{CHANNELS}/{general.id}").status_code == 404, user
+    assert client_for(company_ta).get(f"{CHANNELS}/{uuid4()}").status_code == 404
+    assert APIClient().get(f"{CHANNELS}/{thread.id}").status_code == 403
+
+
+def test_unlisted_thread_can_still_be_read_and_written(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    client = client_for(recruiter_user)
+    page = client.get(f"{CHANNELS}/{thread.id}/messages").json()
+    assert [row["kind"] for row in page["results"]] == ["system"]
+    assert client.post(f"{CHANNELS}/{thread.id}/read", {}, format="json").status_code == 200
+    posted = client.post(f"{CHANNELS}/{thread.id}/messages", {"body": "Hi"}, format="multipart")
+    assert posted.status_code == 201
+    assert [row["id"] for row in client.get(CHANNELS).json()] == [str(thread.id)]
+
+
+def test_list_query_count_does_not_grow_with_threads(
+    django_assert_max_num_queries,
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    """Session, user, company membership (company side), the channels with their unread count,
+    and the newest message of each in one query: 5 for the company, 4 for the headhunter."""
+    job = JobFactory(company=company, created_by=company_ta)
+
+    def threads(count: int, written: bool) -> None:
+        for index in range(count):
+            _, thread = _candidate_thread(job, recruiter_profile, f"Candidate {written}{index}")
+            if written:
+                MessageFactory(channel=thread, author=recruiter_user)
+                MessageFactory(channel=thread, author=company_ta)
+
+    threads(3, written=False)  # not listed, and not paid for
+    threads(2, written=True)
+    clients = {"company": client_for(company_ta), "headhunter": client_for(recruiter_user)}
+    for name, client in clients.items():
+        assert len(client.get(CHANNELS).json()) == 2, name
+        with django_assert_max_num_queries(5):
+            client.get(CHANNELS)
+    threads(4, written=True)
+    for name, client in clients.items():
+        assert len(client.get(CHANNELS).json()) == 6, name
+        with django_assert_max_num_queries(5):
+            client.get(CHANNELS)
+
+
+def test_system_lines_before_the_first_human_message_are_not_unread(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    """The "submitted" line and an interview summary are backstory once a person writes."""
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    _system_line(thread, "Interview summary")
+    company_side, recruiter_side = client_for(company_ta), client_for(recruiter_user)
+    assert company_side.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 0
+    assert recruiter_side.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 0
+
+    MessageFactory(channel=thread, author=recruiter_user, body="Hi")
+    for client, expected in ((company_side, 1), (recruiter_side, 0)):
+        [row] = client.get(CHANNELS).json()
+        assert row["unread_count"] == expected
+        assert client.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == expected
+
+
+def test_only_the_system_line_after_the_first_human_message_counts(
+    client_for,
+    company: Company,
+    company_ta: User,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    job = JobFactory(company=company, created_by=company_ta)
+    _, thread = _candidate_thread(job, recruiter_profile)
+    _system_line(thread, "Interview scheduled")  # before the first human message
+    MessageFactory(channel=thread, author=recruiter_user, body="Hi")
+    _system_line(thread, "Interview summary")  # after it
+    company_side, recruiter_side = client_for(company_ta), client_for(recruiter_user)
+    # The company: the headhunter's text and the later line. The headhunter: only the later line.
+    assert company_side.get(CHANNELS).json()[0]["unread_count"] == 2
+    assert recruiter_side.get(CHANNELS).json()[0]["unread_count"] == 1
+    assert company_side.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 2
+    company_side.post(f"{CHANNELS}/{thread.id}/read", {}, format="json")
+    assert company_side.get(CHANNELS).json()[0]["unread_count"] == 0

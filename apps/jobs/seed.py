@@ -398,7 +398,7 @@ REMOVED_DAYS_AGO = 3
 
 @register_seeder(order=45)
 def seed_assignments(ctx: SeedContext) -> None:
-    """Straight through the ORM, so a seed run emails nobody; a signal opens each chat channel."""
+    """Straight through the ORM, so a seed run emails nobody."""
     jobs: dict[str, Job] = ctx.refs.get("jobs") or {
         job.title: job for job in Job.objects.filter(company__name="Vela Pay")
     }

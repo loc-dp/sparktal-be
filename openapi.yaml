@@ -802,6 +802,9 @@ paths:
   /api/v1/chat/channels:
     get:
       operationId: chat_channels_list
+      description: |-
+        The threads a person has written in. A thread with only system lines is not listed; open
+        it by id.
       tags:
       - chat
       security:
@@ -814,6 +817,28 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Channel'
+          description: ''
+  /api/v1/chat/channels/{id}:
+    get:
+      operationId: chat_channels_retrieve
+      description: One thread by id, listed or not, for anyone who may open it.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - chat
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Channel'
           description: ''
   /api/v1/chat/channels/{id}/messages:
     get:
@@ -4297,22 +4322,15 @@ components:
         * `withdrawn` - Withdrawn
     Channel:
       type: object
+      description: The chat thread about one submitted candidate.
       properties:
         id:
           type: string
           format: uuid
           readOnly: true
-        kind:
-          allOf:
-          - $ref: '#/components/schemas/ChannelKindEnum'
-          readOnly: true
         application:
           allOf:
           - $ref: '#/components/schemas/ChannelApplication'
-          nullable: true
-          readOnly: true
-        can_post:
-          type: boolean
           readOnly: true
         job:
           type: object
@@ -4340,11 +4358,9 @@ components:
           readOnly: true
       required:
       - application
-      - can_post
       - company
       - id
       - job
-      - kind
       - last_message
       - recruiter
       - unread_count
@@ -4360,14 +4376,6 @@ components:
       required:
       - candidate_name
       - id
-    ChannelKindEnum:
-      enum:
-      - general
-      - candidate
-      type: string
-      description: |-
-        * `general` - general
-        * `candidate` - candidate
     Company:
       type: object
       properties:
@@ -5688,14 +5696,10 @@ components:
         assignment_id:
           type: string
           format: uuid
-        channel_id:
-          type: string
-          format: uuid
         joined:
           type: boolean
       required:
       - assignment_id
-      - channel_id
       - joined
     LanguagesEnum:
       enum:
@@ -5873,13 +5877,7 @@ components:
         guarantee_days:
           type: integer
           readOnly: true
-        channel_id:
-          type: string
-          format: uuid
-          nullable: true
-          readOnly: true
       required:
-      - channel_id
       - commission_estimate
       - commission_is_exact
       - company
@@ -7986,9 +7984,7 @@ components:
       - open
     RecruiterJobDetail:
       type: object
-      description: |-
-        A job as its headhunter reads it. `channel_id` comes from an annotation on the queryset
-        (`RecruiterJobDetailView`), so a list that reuses this serializer must annotate it too.
+      description: A job as its headhunter reads it.
       properties:
         id:
           type: string
@@ -8152,17 +8148,11 @@ components:
         other_recruiters_count:
           type: integer
           readOnly: true
-        channel_id:
-          type: string
-          format: uuid
-          readOnly: true
-          nullable: true
       required:
       - active_count
       - allowances
       - assigned
       - benefits
-      - channel_id
       - closed_at
       - commission_estimate
       - commission_is_exact

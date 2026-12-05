@@ -87,13 +87,11 @@ def test_submission_and_anonymous_duplicate_check(
     assert application.is_duplicate is True
     assert application.stage == Stage.NEW
     assert application.motivation == NOTES["motivation"]
-    # One general thread per job and headhunter, and one thread for this candidate.
-    general = Channel.objects.get(job=joined_job, recruiter=recruiter_profile, application=None)
+    # One thread for this candidate, and no other thread on the job for this headhunter.
     thread = Channel.objects.get(application=application)
-    assert Channel.objects.filter(job=joined_job, recruiter=recruiter_profile).count() == 2
+    assert list(Channel.objects.filter(job=joined_job, recruiter=recruiter_profile)) == [thread]
     assert (thread.job, thread.recruiter) == (joined_job, recruiter_profile)
-    # The join line sits in the general thread, the submission line in the candidate's.
-    assert general.messages.filter(kind=MessageKind.SYSTEM).count() == 1
+    # The submission line sits in the candidate's thread.
     assert thread.messages.filter(kind=MessageKind.SYSTEM).count() == 1
     assert thread.messages.get(kind=MessageKind.SYSTEM).application == application
     again = recruiter_client.post(

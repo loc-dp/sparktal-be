@@ -375,9 +375,6 @@ class MarketplaceJobDetailView(RetrieveAPIView[Job]):
             jobs_offered_to(recruiter).select_related("company", "office"), recruiter
         )
 
-    def get_serializer_context(self) -> dict[str, Any]:
-        return {**super().get_serializer_context(), "recruiter": _recruiter(self)}
-
 
 class MarketplaceActionView(APIView):
     permission_classes = (MarketplaceOn, IsApprovedRecruiter)
@@ -393,8 +390,8 @@ class MarketplaceActionView(APIView):
 )
 class MarketplaceJoinView(MarketplaceActionView):
     def post(self, request: Request, pk: str) -> Response:
-        assignment, created, channel = join_marketplace_job(pk, _recruiter(self))
-        payload = {"assignment_id": assignment.pk, "channel_id": channel.pk, "joined": True}
+        assignment, created = join_marketplace_job(pk, _recruiter(self))
+        payload = {"assignment_id": assignment.pk, "joined": True}
         return Response(
             JoinResultSerializer(payload).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,

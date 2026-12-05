@@ -149,10 +149,9 @@ def test_split_copies_read_markers(
     job: Job, recruiter_profile: RecruiterProfile, company_ta: User, company_admin: User
 ) -> None:
     made = _before(job, recruiter_profile, company_ta)
-    read_at = made.start + timedelta(hours=2, minutes=30)  # between m2 and m3
+    read_at = made.start + timedelta(hours=3, minutes=30)  # between m3 and m4
     ChannelRead.objects.create(channel=made.general, user=company_ta, last_read_at=read_at)
     readers = (company_ta, company_admin, recruiter_profile.user)
-    unread = {user.pk: _unread_total(job, user) for user in readers}
 
     _split()
 
@@ -163,9 +162,14 @@ def test_split_copies_read_markers(
         (made.b.channel, read_at),
     }
     assert not ChannelRead.objects.filter(user__in=[company_admin, recruiter_profile.user]).exists()
-    # No false unread count: the split moves messages between channels, never into "unread".
-    assert {user.pk: _unread_total(job, user) for user in readers} == unread
-    assert unread[company_ta.pk] == 2  # m3 and m4, after the marker
+    # The copied marker decides the count. Thread A holds m2 (the "submitted" line, from before
+    # its first human message, so never news) and m3 (a human line, before the marker). Without
+    # the marker on A, m3 would count and the company user would have 1; with it, m3 is read.
+    # Thread B holds only the "submitted" line m4, which never counts. The general row holds
+    # m5 and m1 (the user's own text), which is no news either. So the company user has 0. The
+    # others, with no marker, see m1 (from the company user) and, for the company admin, m3.
+    unread = {user: _unread_total(job, user) for user in readers}
+    assert unread == {company_ta: 0, company_admin: 2, recruiter_profile.user: 1}
 
 
 def test_split_sets_last_message_at(

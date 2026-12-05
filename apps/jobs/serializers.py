@@ -557,8 +557,6 @@ class MarketplaceJobListItemSerializer(CommissionReadFields, serializers.ModelSe
 
 
 class MarketplaceJobSerializer(MarketplaceJobListItemSerializer):
-    channel_id = serializers.SerializerMethodField()
-
     class Meta:
         model = Job
         fields = (
@@ -570,28 +568,12 @@ class MarketplaceJobSerializer(MarketplaceJobListItemSerializer):
             *BRIEF_FIELDS,
             "note_for_recruiters",
             "guarantee_days",
-            "channel_id",
         )
         read_only_fields = ("guarantee_days",)
-
-    @extend_schema_field(serializers.UUIDField(allow_null=True))
-    def get_channel_id(self, job: Job) -> str | None:
-        from apps.chat.models import Channel
-
-        recruiter = self.context.get("recruiter")
-        if recruiter is None or not getattr(job, "joined", False):
-            return None
-        channel = (
-            Channel.objects.filter(job=job, recruiter=recruiter, application__isnull=True)
-            .only("id")
-            .first()
-        )
-        return str(channel.id) if channel else None
 
 
 class JoinResultSerializer(serializers.Serializer[dict[str, Any]]):
     assignment_id = serializers.UUIDField()
-    channel_id = serializers.UUIDField()
     joined = serializers.BooleanField()
 
 

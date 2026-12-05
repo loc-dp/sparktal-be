@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
-from apps.chat.models import Channel
+from apps.chat.tests.factories import GeneralChannelFactory
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
@@ -75,9 +75,6 @@ def removed_with_cv_job(removed_job: Job, recruiter_profile: RecruiterProfile) -
 def test_assigned_recruiter_reads_job_with_commission(
     recruiter_client: APIClient, assigned_live_job: Job, recruiter_profile: RecruiterProfile
 ) -> None:
-    channel = Channel.objects.get(
-        job=assigned_live_job, recruiter=recruiter_profile, application=None
-    )
     cv_on(assigned_live_job, recruiter_profile)
 
     response = recruiter_client.get(url(assigned_live_job))
@@ -97,41 +94,19 @@ def test_assigned_recruiter_reads_job_with_commission(
     assert body["joined_at"] is not None
     assert body["submitted_count"] == 1
     assert body["active_count"] == 1
-    assert body["channel_id"] == str(channel.pk)
 
 
-def test_channel_id_is_the_general_thread_not_a_candidate_thread(
+def test_recruiter_job_detail_has_no_channel_id(
     recruiter_client: APIClient, assigned_live_job: Job, recruiter_profile: RecruiterProfile
 ) -> None:
-    general = Channel.objects.get(job=assigned_live_job, recruiter=recruiter_profile)
-    candidate_threads = [cv_on(assigned_live_job, recruiter_profile) for _ in range(2)]
+    """The job's general thread is retired; a candidate thread is reached from its candidate."""
+    GeneralChannelFactory(job=assigned_live_job, recruiter=recruiter_profile, assigned=False)
+    cv_on(assigned_live_job, recruiter_profile)
 
     body = recruiter_client.get(url(assigned_live_job)).json()
 
-    assert Channel.objects.filter(application__in=candidate_threads).count() == 2
-    assert body["channel_id"] == str(general.pk)
-
-
-def test_channel_id_is_null_without_a_channel(
-    recruiter_client: APIClient, assigned_live_job: Job, recruiter_profile: RecruiterProfile
-) -> None:
-    Channel.objects.filter(job=assigned_live_job, recruiter=recruiter_profile).delete()
-
-    body = recruiter_client.get(url(assigned_live_job)).json()
-
-    assert body["channel_id"] is None
-
-
-def test_channel_id_ignores_another_recruiters_channel(
-    recruiter_client: APIClient, assigned_live_job: Job, recruiter_profile: RecruiterProfile
-) -> None:
-    Channel.objects.filter(job=assigned_live_job, recruiter=recruiter_profile).delete()
-    other = JobAssignmentFactory(job=assigned_live_job)
-
-    body = recruiter_client.get(url(assigned_live_job)).json()
-
-    assert Channel.objects.filter(job=assigned_live_job, recruiter=other.recruiter).exists()
-    assert body["channel_id"] is None
+    assert "channel_id" not in body
+    assert not {key for key in body if "channel" in key}
 
 
 def test_counts_only_this_recruiters_cvs(

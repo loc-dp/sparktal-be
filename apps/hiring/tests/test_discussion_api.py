@@ -23,9 +23,11 @@ def channel_of(application: Any) -> Channel:
 
 
 def general_of(application: Any) -> Channel:
-    return Channel.objects.get(
+    """An old general thread of the job and headhunter: nothing makes one any more, but the rows
+    stay in the database."""
+    return Channel.objects.get_or_create(
         job=application.job, recruiter=application.recruiter, application=None
-    )
+    )[0]
 
 
 def bodies(response: Any) -> list[str]:
@@ -104,7 +106,7 @@ def test_a_removed_headhunter_still_posts_about_their_candidate(
     message = Message.objects.get(pk=response.json()["id"])
     assert message.channel == channel_of(application)
     assert message.application == application
-    assert not general_of(application).messages.filter(pk=message.pk).exists()
+    assert not Channel.objects.filter(application__isnull=True).exists()
 
 
 def test_other_recruiters_and_outsiders_get_404(
@@ -134,9 +136,31 @@ def test_discussion_pages_like_chat(ta_client: Any, application: Any) -> None:
 def test_chat_shows_which_candidate_a_message_is_about(ta_client: Any, application: Any) -> None:
     MessageFactory(channel=channel_of(application), application=application, body="Tagged")
     MessageFactory(channel=general_of(application), application=None, body="Untagged")
-    by_body = {}
-    for channel in (channel_of(application), general_of(application)):
-        results = ta_client.get(f"/api/v1/chat/channels/{channel.pk}/messages").json()["results"]
-        by_body.update({message["body"]: message["application"] for message in results})
+    results = ta_client.get(f"/api/v1/chat/channels/{channel_of(application).pk}/messages").json()
+    by_body = {message["body"]: message["application"] for message in results["results"]}
     assert by_body["Tagged"]["candidate_name"] == "Phạm Minh Quân"
-    assert by_body["Untagged"] is None
+    assert "Untagged" not in by_body
+    general = f"/api/v1/chat/channels/{general_of(application).pk}/messages"
+    assert ta_client.get(general).status_code == 404
+
+
+def test_first_discussion_message_lists_the_thread_for_both_sides(
+    ta_client: Any, client_for: Any, recruiter_user: Any, application: Any
+) -> None:
+    """The Discussion panel is the usual way the first human line is written: it lists the thread
+    in the chat page, unread for the other side only."""
+    channels = "/api/v1/chat/channels"
+    recruiter_client = client_for(recruiter_user)
+    assert ta_client.get(channels).json() == []
+    assert recruiter_client.get(channels).json() == []
+
+    response = ta_client.post(url(application), {"body": "Can he start in May?"}, format="json")
+    assert response.status_code == 201
+
+    thread = str(channel_of(application).pk)
+    author_rows = ta_client.get(channels).json()
+    other_rows = recruiter_client.get(channels).json()
+    assert [row["id"] for row in author_rows] == [thread]
+    assert [row["id"] for row in other_rows] == [thread]
+    assert author_rows[0]["unread_count"] == 0
+    assert other_rows[0]["unread_count"] == 1

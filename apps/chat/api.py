@@ -7,17 +7,14 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.chat.access import (
-    GENERAL_READ_ONLY,
     can_access_channel,
-    can_post_to_channel,
-    can_post_to_channels,
+    channels_listed_for,
     channels_visible_to,
     with_unread_count,
 )
@@ -86,6 +83,20 @@ def message_page(request: Request, queryset: QuerySet[Message]) -> dict[str, Any
     }
 
 
+def channel_rows(queryset: QuerySet[Channel], user: User) -> QuerySet[Channel]:
+    """What a `ChannelSerializer` row needs: the unread count, the related rows and the newest
+    message of each channel, all in bulk. The list and the single-thread view share it, so a
+    thread counts the same wherever it shows."""
+    newest = Message.objects.select_related("author", "author__recruiter").order_by(
+        "-created_at", "-id"
+    )
+    return (
+        with_unread_count(queryset, user)
+        .select_related(*CHANNEL_QS_HINTS)
+        .prefetch_related(Prefetch("messages", queryset=newest[:1], to_attr=LATEST_MESSAGE))
+    )
+
+
 @extend_schema_view(
     get=extend_schema(
         tags=["chat"],
@@ -94,19 +105,31 @@ def message_page(request: Request, queryset: QuerySet[Message]) -> dict[str, Any
     )
 )
 class ChannelListView(APIView):
+    """The threads a person has written in. A thread with only system lines is not listed; open
+    it by id."""
+
     def get(self, request: Request) -> Response:
         user = cast(User, request.user)
-        newest = Message.objects.select_related("author", "author__recruiter").order_by(
-            "-created_at", "-id"
-        )
-        queryset = (
-            with_unread_count(channels_visible_to(user), user)
-            .select_related(*CHANNEL_QS_HINTS)
-            .prefetch_related(Prefetch("messages", queryset=newest[:1], to_attr=LATEST_MESSAGE))
-        )
-        channels = list(queryset)
-        context = {"request": request, "can_post": can_post_to_channels(user, channels)}
-        return Response(ChannelSerializer(channels, many=True, context=context).data)
+        queryset = channel_rows(channels_listed_for(user), user)
+        return Response(ChannelSerializer(queryset, many=True, context={"request": request}).data)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["chat"],
+        operation_id="chat_channels_retrieve",
+        responses=ChannelSerializer,
+    )
+)
+class ChannelRetrieveView(APIView):
+    """One thread by id, listed or not, for anyone who may open it."""
+
+    def get(self, request: Request, pk: Any) -> Response:
+        user = cast(User, request.user)
+        row = channel_rows(channels_visible_to(user).filter(pk=pk), user).first()
+        if row is None:
+            raise Http404
+        return Response(ChannelSerializer(row, context={"request": request}).data)
 
 
 @extend_schema_view(
@@ -130,8 +153,6 @@ class ChannelMessagesView(APIView):
 
     def post(self, request: Request, pk: Any) -> Response:
         channel = get_channel_or_404(request, pk)
-        if not can_post_to_channel(cast(User, request.user), channel):
-            raise PermissionDenied(GENERAL_READ_ONLY)
         serializer = MessageCreateSerializer(
             data=request.data, context={"request": request, "channel": channel}
         )

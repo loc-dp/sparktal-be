@@ -23,7 +23,7 @@ class Channel(models.Model):
         RecruiterProfile, on_delete=models.CASCADE, related_name="channels"
     )
     # Set: the thread about this one submitted candidate.
-    # Empty: the general thread of (job, recruiter).
+    # Empty: a retired general row of (job, recruiter), kept for history and hidden from the API.
     application = models.OneToOneField(
         "candidates.Application",
         on_delete=models.CASCADE,
@@ -52,7 +52,8 @@ class Channel(models.Model):
 
     @property
     def kind(self) -> str:
-        """Either "candidate" (the thread about one submitted candidate) or "general"."""
+        """Either "candidate" (the thread about one submitted candidate) or "general" (a retired
+        row kept for history, never shown by the API)."""
         return "general" if self.application_id is None else "candidate"
 
 

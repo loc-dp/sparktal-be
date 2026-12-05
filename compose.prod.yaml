@@ -8,13 +8,14 @@
 # host (Caddy, nginx, a cloud load balancer): it forwards api.<domain> to 127.0.0.1:8000, passes
 # WebSocket upgrades on /ws/ and sets X-Forwarded-Proto.
 
-name: sparktal-prod
+# STACK_NAME and IMAGE_TAG let a second stack (staging) run beside this one on the same host.
+name: ${STACK_NAME:-sparktal-prod}
 
 x-app: &app
   build:
     context: .
     target: prod
-  image: sparktal-be:prod
+  image: sparktal-be:${IMAGE_TAG:-prod}
   env_file: .env.production
   environment:
     # The services are named here, so .env.production never repeats the passwords.

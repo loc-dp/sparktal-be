@@ -37,6 +37,11 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 # to the API, so both cookies must be set on the parent domain, e.g. ".example.com".
 SESSION_COOKIE_DOMAIN: str | None = env.str("COOKIE_DOMAIN", default=None)
 CSRF_COOKIE_DOMAIN: str | None = SESSION_COOKIE_DOMAIN
+# A stack on a sub-domain of production (staging on *.stg.example.com) also receives the
+# production cookies, which are set on ".example.com". Distinct names keep the two apart; the
+# web app must be built with the same CSRF name (NEXT_PUBLIC_CSRF_COOKIE_NAME).
+SESSION_COOKIE_NAME = env.str("SESSION_COOKIE_NAME", default="sessionid")
+CSRF_COOKIE_NAME = env.str("CSRF_COOKIE_NAME", default="csrftoken")
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 

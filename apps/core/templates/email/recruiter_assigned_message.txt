@@ -1,7 +1,7 @@
 {% extends "email/base.txt" %}{% block content %}
 {{ nickname }}, Sparktal assigned you "{{ job_title }}" at {{ company_name }}.
 
-Bounty: {% if bounty_type == "fixed" %}Fixed amount · {{ bounty_amount }} ₫{% else %}{{ bounty_pct }}% of annual salary{% endif %}
+Commission: {{ commission }}
 
 Read the brief and start submitting candidates:
 {{ job_url }}

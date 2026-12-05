@@ -3379,6 +3379,14 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: state
+        schema:
+          type: string
+          enum:
+          - closed
+          - open
+        description: Only open jobs, or only closed and removed ones; all when absent.
       tags:
       - recruiters
       security:
@@ -3412,6 +3420,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecruiterJobDetail'
+          description: ''
+  /api/v1/recruiters/me/jobs/counts:
+    get:
+      operationId: recruiters_jobs_counts_retrieve
+      description: How many jobs sit in each tab of My jobs.
+      tags:
+      - recruiters
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecruiterJobCounts'
           description: ''
   /api/v1/recruiters/me/overview:
     get:
@@ -3447,6 +3470,11 @@ paths:
     get:
       operationId: recruiters_submissions_list
       parameters:
+      - in: query
+        name: candidate
+        schema:
+          type: string
+          format: uuid
       - in: query
         name: job
         schema:
@@ -3499,6 +3527,42 @@ paths:
         required: true
       tags:
       - submissions
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionDetail'
+          description: ''
+    patch:
+      operationId: recruiters_submissions_partial_update
+      description: |-
+        Edit the notes of a CV already sent, while the candidate and the job are still live.
+
+        Whoever was removed from the job may still edit: the CV is theirs. The row is locked so
+        a stage change or a closing job cannot slip in between the checks and the write.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - submissions
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSubmissionNotesRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSubmissionNotesRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSubmissionNotesRequest'
       security:
       - cookieAuth: []
       responses:
@@ -3901,6 +3965,9 @@ components:
         notes:
           type: string
           readOnly: true
+        client_note:
+          type: string
+          readOnly: true
         submitted_count:
           type: integer
           readOnly: true
@@ -3913,6 +3980,7 @@ components:
           format: date-time
           readOnly: true
       required:
+      - client_note
       - created_at
       - current_salary
       - current_title
@@ -4098,6 +4166,9 @@ components:
           nullable: true
         notes:
           type: string
+        client_note:
+          type: string
+          maxLength: 4000
       required:
       - full_name
     ChangeKindEnum:
@@ -5711,22 +5782,15 @@ components:
           nullable: true
         pay_basis:
           $ref: '#/components/schemas/PayBasisEnum'
-        bounty_type:
-          allOf:
-          - $ref: '#/components/schemas/BountyTypeEnum'
-          readOnly: true
-        bounty_pct:
-          type: integer
-          maximum: 30
-          minimum: 5
-          readOnly: true
-          nullable: true
-        bounty_amount:
+        commission_estimate:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           readOnly: true
           nullable: true
+        commission_is_exact:
+          type: boolean
+          readOnly: true
         skills:
           type: array
           items:
@@ -5815,10 +5879,9 @@ components:
           nullable: true
           readOnly: true
       required:
-      - bounty_amount
-      - bounty_pct
-      - bounty_type
       - channel_id
+      - commission_estimate
+      - commission_is_exact
       - company
       - created_at
       - guarantee_days
@@ -5862,22 +5925,15 @@ components:
           nullable: true
         pay_basis:
           $ref: '#/components/schemas/PayBasisEnum'
-        bounty_type:
-          allOf:
-          - $ref: '#/components/schemas/BountyTypeEnum'
-          readOnly: true
-        bounty_pct:
-          type: integer
-          maximum: 30
-          minimum: 5
-          readOnly: true
-          nullable: true
-        bounty_amount:
+        commission_estimate:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           readOnly: true
           nullable: true
+        commission_is_exact:
+          type: boolean
+          readOnly: true
         skills:
           type: array
           items:
@@ -5903,9 +5959,8 @@ components:
           type: integer
           readOnly: true
       required:
-      - bounty_amount
-      - bounty_pct
-      - bounty_type
+      - commission_estimate
+      - commission_is_exact
       - company
       - created_at
       - id
@@ -6761,8 +6816,9 @@ components:
       - unstaffed_jobs
     OpsPlacement:
       type: object
-      description: 'A hire as Sparktal staff read it: what the recruiter sees, and
-        who paid whom.'
+      description: |-
+        A hire as Sparktal staff read it: the bounty itself where the recruiter reads their
+        commission, the payout, and who paid whom.
       properties:
         id:
           type: string
@@ -7362,6 +7418,9 @@ components:
           nullable: true
         notes:
           type: string
+        client_note:
+          type: string
+          maxLength: 4000
     PatchedCompanyRequest:
       type: object
       properties:
@@ -7566,6 +7625,25 @@ components:
             maxLength: 0
         bio:
           type: string
+    PatchedSubmissionNotesRequest:
+      type: object
+      description: The four notes of a sent CV, with the rules of the form that sent
+        them; any subset.
+      properties:
+        reason_for_leaving:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        motivation:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        other_notes:
+          type: string
+          maxLength: 4000
+        consultant_note:
+          type: string
+          maxLength: 4000
     PatchedTeamWriteRequest:
       type: object
       properties:
@@ -7846,24 +7924,15 @@ components:
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           nullable: true
-        bounty_type:
-          readOnly: true
-          nullable: true
-          oneOf:
-          - $ref: '#/components/schemas/BountyTypeEnum'
-          - $ref: '#/components/schemas/NullEnum'
-        bounty_pct:
-          type: integer
-          maximum: 30
-          minimum: 5
-          readOnly: true
-          nullable: true
-        bounty_amount:
+        commission_estimate:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           readOnly: true
           nullable: true
+        commission_is_exact:
+          type: boolean
+          readOnly: true
         assigned:
           type: boolean
           readOnly: true
@@ -7881,6 +7950,9 @@ components:
         hired_count:
           type: integer
           readOnly: true
+        other_recruiters_count:
+          type: integer
+          readOnly: true
         last_activity_at:
           type: string
           format: date-time
@@ -7891,17 +7963,27 @@ components:
       required:
       - active_count
       - assigned
-      - bounty_amount
-      - bounty_pct
-      - bounty_type
+      - commission_estimate
+      - commission_is_exact
       - company
       - hired_count
       - id
       - joined_at
       - last_activity_at
       - location_label
+      - other_recruiters_count
       - submitted_count
       - title
+    RecruiterJobCounts:
+      type: object
+      properties:
+        open:
+          type: integer
+        closed:
+          type: integer
+      required:
+      - closed
+      - open
     RecruiterJobDetail:
       type: object
       description: |-
@@ -7951,24 +8033,15 @@ components:
           allOf:
           - $ref: '#/components/schemas/PayBasisEnum'
           readOnly: true
-        bounty_type:
-          readOnly: true
-          nullable: true
-          oneOf:
-          - $ref: '#/components/schemas/BountyTypeEnum'
-          - $ref: '#/components/schemas/NullEnum'
-        bounty_pct:
-          type: integer
-          maximum: 30
-          minimum: 5
-          readOnly: true
-          nullable: true
-        bounty_amount:
+        commission_estimate:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           readOnly: true
           nullable: true
+        commission_is_exact:
+          type: boolean
+          readOnly: true
         guarantee_days:
           type: integer
           readOnly: true
@@ -8076,6 +8149,9 @@ components:
         hired_count:
           type: integer
           readOnly: true
+        other_recruiters_count:
+          type: integer
+          readOnly: true
         channel_id:
           type: string
           format: uuid
@@ -8086,11 +8162,10 @@ components:
       - allowances
       - assigned
       - benefits
-      - bounty_amount
-      - bounty_pct
-      - bounty_type
       - channel_id
       - closed_at
+      - commission_estimate
+      - commission_is_exact
       - company
       - core_competencies
       - function
@@ -8105,6 +8180,7 @@ components:
       - location_label
       - nice_to_have
       - note_for_recruiters
+      - other_recruiters_count
       - pay_basis
       - probation_expectations
       - published_at
@@ -8168,7 +8244,7 @@ components:
     RecruiterPlacement:
       type: object
       description: 'The same hire as the recruiter who made it reads it: with the
-        bounty and the payout.'
+        commission and the payout.'
       properties:
         id:
           type: string
@@ -8231,22 +8307,15 @@ components:
         company_name:
           type: string
           readOnly: true
-        bounty_type:
-          readOnly: true
-          nullable: true
-          oneOf:
-          - $ref: '#/components/schemas/BountyTypeEnum'
-          - $ref: '#/components/schemas/NullEnum'
-        bounty_pct:
-          type: integer
-          readOnly: true
-          nullable: true
-        bounty_amount:
+        commission_estimate:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           readOnly: true
           nullable: true
+        commission_is_exact:
+          type: boolean
+          readOnly: true
         payout_status:
           allOf:
           - $ref: '#/components/schemas/PayoutStatusEnum'
@@ -8264,13 +8333,12 @@ components:
           nullable: true
       required:
       - application_id
-      - bounty_amount
-      - bounty_pct
-      - bounty_type
       - can_change_start_date
       - can_report_left
       - can_report_no_show
       - candidate_name
+      - commission_estimate
+      - commission_is_exact
       - company_name
       - days_left
       - ended_on
@@ -8938,24 +9006,15 @@ components:
     WaitingJob:
       type: object
       properties:
-        bounty_type:
-          readOnly: true
-          nullable: true
-          oneOf:
-          - $ref: '#/components/schemas/BountyTypeEnum'
-          - $ref: '#/components/schemas/NullEnum'
-        bounty_pct:
-          type: integer
-          maximum: 30
-          minimum: 5
-          readOnly: true
-          nullable: true
-        bounty_amount:
+        commission_estimate:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
           readOnly: true
           nullable: true
+        commission_is_exact:
+          type: boolean
+          readOnly: true
         id:
           type: string
           format: uuid
@@ -8982,9 +9041,8 @@ components:
           format: date-time
           nullable: true
       required:
-      - bounty_amount
-      - bounty_pct
-      - bounty_type
+      - commission_estimate
+      - commission_is_exact
       - company_name
       - id
       - location_label

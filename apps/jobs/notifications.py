@@ -11,8 +11,8 @@ from apps.accounts.models import User, UserKind
 from apps.companies.models import CompanyMembership, CompanyRole
 from apps.core.emails import build_email
 from apps.jobs.access import can_change_job
+from apps.jobs.bounty import commission_estimate, commission_is_exact
 from apps.jobs.models import (
-    BountyType,
     ChangeKind,
     ChangeStatus,
     Job,
@@ -164,8 +164,18 @@ def _vnd(amount: Decimal) -> str:
     return f"{int(amount):,}".replace(",", ".")
 
 
+def _commission(job: Job) -> str:
+    """The commission as a headhunter reads it: an amount, never the bounty percentage."""
+    estimate = commission_estimate(job)
+    if estimate is None:
+        return "based on the final salary"
+    if commission_is_exact(job):
+        return f"{_vnd(estimate)} ₫"
+    return f"~{_vnd(estimate)} ₫ (estimate)"
+
+
 def notify_recruiter_assigned(assignment: JobAssignment) -> None:
-    """Tell a recruiter Sparktal assigned them a job, with its bounty as they will see it."""
+    """Tell a recruiter Sparktal assigned them a job, with its commission as they will see it."""
     try:
         job = assignment.job
         recruiter = assignment.recruiter
@@ -173,11 +183,7 @@ def notify_recruiter_assigned(assignment: JobAssignment) -> None:
             "job_title": job.title,
             "company_name": job.company.name,
             "nickname": recruiter.nickname,
-            "bounty_type": job.bounty_type,
-            "bounty_pct": job.bounty_pct,
-            "bounty_amount": _vnd(job.bounty_amount)
-            if job.bounty_type == BountyType.FIXED and job.bounty_amount is not None
-            else None,
+            "commission": _commission(job),
             "job_url": f"{settings.FRONTEND_URL}/r/jobs/{job.pk}",
         }
         message = build_email("email/recruiter_assigned", recruiter.user.email, context)

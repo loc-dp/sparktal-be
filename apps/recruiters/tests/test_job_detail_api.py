@@ -13,7 +13,7 @@ from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
 from apps.chat.models import Channel
-from apps.jobs.models import BountyType, Job, JobAssignment, JobStatus
+from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
 
@@ -72,7 +72,7 @@ def removed_with_cv_job(removed_job: Job, recruiter_profile: RecruiterProfile) -
     return removed_job
 
 
-def test_assigned_recruiter_reads_job_with_bounty(
+def test_assigned_recruiter_reads_job_with_commission(
     recruiter_client: APIClient, assigned_live_job: Job, recruiter_profile: RecruiterProfile
 ) -> None:
     channel = Channel.objects.get(
@@ -85,8 +85,9 @@ def test_assigned_recruiter_reads_job_with_bounty(
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == str(assigned_live_job.pk)
-    assert body["bounty_type"] == BountyType.PCT
-    assert body["bounty_pct"] == 18
+    # 18% of a year at the 52.500.000 midpoint, never the percentage itself.
+    assert body["commission_estimate"] == "113400000"
+    assert body["commission_is_exact"] is False
     assert body["guarantee_days"] == 60
     assert body["roles"] == assigned_live_job.roles
     assert body["note_for_recruiters"] == "No candidates from MoMo, please."
@@ -242,3 +243,27 @@ def test_pending_recruiter_is_refused(
 
 def test_anonymous_is_refused(api_client: APIClient, joined_job: Job) -> None:
     assert api_client.get(url(joined_job)).status_code in (401, 403)
+
+
+def test_job_detail_counts_the_other_recruiters(
+    recruiter_client: APIClient, assigned_live_job: Job, recruiter_profile: RecruiterProfile
+) -> None:
+    for _ in range(2):
+        cv_on(assigned_live_job, JobAssignmentFactory(job=assigned_live_job).recruiter)
+    remove(JobAssignmentFactory(job=assigned_live_job).recruiter, assigned_live_job)
+    cv_on(assigned_live_job, recruiter_profile)
+
+    body = recruiter_client.get(url(assigned_live_job)).json()
+
+    assert body["other_recruiters_count"] == 2
+
+
+def test_removed_recruiter_reads_every_assigned_headhunter_as_other(
+    recruiter_client: APIClient, removed_with_cv_job: Job
+) -> None:
+    for _ in range(2):
+        JobAssignmentFactory(job=removed_with_cv_job)
+
+    body = recruiter_client.get(url(removed_with_cv_job)).json()
+
+    assert (body["assigned"], body["other_recruiters_count"]) == (False, 2)

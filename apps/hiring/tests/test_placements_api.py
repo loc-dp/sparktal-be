@@ -32,9 +32,8 @@ ClientFor = Callable[[User], APIClient]
 LIST = "/api/v1/company/placements"
 RECRUITER_FIELDS = {
     "company_name",
-    "bounty_type",
-    "bounty_pct",
-    "bounty_amount",
+    "commission_estimate",
+    "commission_is_exact",
     "payout_status",
     "paid_amount",
     "paid_at",
@@ -431,10 +430,8 @@ def test_recruiter_sees_only_own_with_summary(
     row = next(row for row in body["results"] if row["id"] == str(paid.pk))
     assert set(row) == COMPANY_FIELDS | RECRUITER_FIELDS
     assert row["company_name"] == joined_job.company.name
-    assert (row["bounty_type"], row["bounty_pct"]) == (
-        joined_job.bounty_type,
-        joined_job.bounty_pct,
-    )
+    # The job's 18% of a 45.000.000 to 60.000.000 salary, as an amount.
+    assert (row["commission_estimate"], row["commission_is_exact"]) == ("113400000", False)
     assert (row["payout_status"], row["paid_amount"], row["paid_at"]) == (
         "paid",
         "12000000",

@@ -214,6 +214,7 @@ class CandidateSerializer(serializers.ModelSerializer[Candidate]):
             "cv_filename",
             "has_cv",
             "notes",
+            "client_note",
             "submitted_count",
             "created_at",
             "updated_at",
@@ -241,8 +242,10 @@ class CandidateWriteSerializer(serializers.ModelSerializer[Candidate]):
             "current_salary",
             "expected_salary",
             "notes",
+            "client_note",
         )
         extra_kwargs: ClassVar[dict[str, Any]] = {
+            "client_note": {"max_length": 4000},
             "full_name": {
                 "error_messages": {
                     "blank": "Enter the full name",
@@ -332,6 +335,15 @@ class SubmissionCreateSerializer(serializers.Serializer[Any]):
         except DjangoValidationError as error:
             raise serializers.ValidationError(error.messages) from error
         return upload
+
+
+class SubmissionNotesSerializer(serializers.Serializer[Any]):
+    """The four notes of a sent CV, with the rules of the form that sent them; any subset."""
+
+    reason_for_leaving = serializers.CharField(max_length=4000, trim_whitespace=True)
+    motivation = serializers.CharField(max_length=4000, trim_whitespace=True)
+    other_notes = serializers.CharField(max_length=4000, required=False, allow_blank=True)
+    consultant_note = serializers.CharField(max_length=4000, required=False, allow_blank=True)
 
 
 class SubmissionResultSerializer(serializers.Serializer[Any]):

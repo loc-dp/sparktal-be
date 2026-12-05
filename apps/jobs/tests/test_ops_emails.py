@@ -250,7 +250,7 @@ def _headhunter() -> RecruiterProfile:
     )
 
 
-def test_assigned_email_names_the_job_and_its_fixed_bounty(
+def test_assigned_email_names_the_job_and_its_fixed_commission(
     team_world: TeamWorld,
     mailoutbox: list[Any],
     settings: Any,
@@ -277,10 +277,12 @@ def test_assigned_email_names_the_job_and_its_fixed_bounty(
     for body in (message.body, _html(message)):
         assert "Sparktal assigned you" in body
         assert "Orbit Pay" in body
-        assert "Fixed amount · 120.000.000 ₫" in body
+        assert "120.000.000 ₫" in body
+        assert "(estimate)" not in body
         assert f"https://app.sparktal.test/r/jobs/{job.pk}" in body
         assert "accept" not in body.lower()
     assert "Open the job" in _html(message)
+    assert "Commission: 120.000.000 ₫" in message.body
 
 
 def test_assigned_email_failure_does_not_block_the_assignment(

@@ -341,3 +341,34 @@ def test_recruiter_downloads_the_cv_they_submitted(
     mine.cv_file.storage.delete(mine.cv_file.name)
     response = client_for(recruiter_user).get(f"/api/v1/recruiters/me/submissions/{mine.pk}/cv")
     assert response.status_code == 404
+
+
+def test_list_filters_by_candidate(
+    recruiter_client: Any, recruiter_profile: Any, joined_job: Any
+) -> None:
+    other_job = JobFactory(company=joined_job.company)
+    JobAssignment.objects.create(job=other_job, recruiter=recruiter_profile)
+    candidate = CandidateFactory(owner=recruiter_profile)
+    first = ApplicationFactory(job=joined_job, recruiter=recruiter_profile, candidate=candidate)
+    second = ApplicationFactory(job=other_job, recruiter=recruiter_profile, candidate=candidate)
+    ApplicationFactory(
+        job=joined_job,
+        recruiter=recruiter_profile,
+        candidate=CandidateFactory(owner=recruiter_profile),
+    )
+    url = "/api/v1/recruiters/me/submissions"
+
+    mine = recruiter_client.get(url, {"candidate": str(candidate.pk)})
+    assert mine.status_code == 200
+    assert {row["id"] for row in mine.json()["results"]} == {str(first.pk), str(second.pk)}
+    assert len(recruiter_client.get(url).json()["results"]) == 3
+    # Someone else's candidate is an empty list, not a hint that it exists.
+    stranger = CandidateFactory()
+    ApplicationFactory(job=joined_job, recruiter=stranger.owner, candidate=stranger)
+    assert recruiter_client.get(url, {"candidate": str(stranger.pk)}).json()["results"] == []
+
+
+def test_malformed_candidate_filter_is_400(recruiter_client: Any) -> None:
+    response = recruiter_client.get("/api/v1/recruiters/me/submissions", {"candidate": "nope"})
+    assert response.status_code == 400
+    assert response.json() == {"candidate": ["Not a valid candidate id."]}

@@ -48,6 +48,9 @@ class Candidate(models.Model):
     cv_file = models.FileField(upload_to="pool-cvs/%Y/%m/", null=True, blank=True)
     cv_filename = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
+    # What the recruiter would tell a client about this person. Kept in their pool only: a sent
+    # CV carries its own consultant_note, so editing this never changes a submission.
+    client_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     search_vector = SearchVectorField(null=True)
@@ -90,7 +93,13 @@ class Candidate(models.Model):
     def searchable_text(self) -> str:
         return " ".join(
             part
-            for part in (self.full_name, self.current_title, " ".join(self.skills), self.notes)
+            for part in (
+                self.full_name,
+                self.current_title,
+                " ".join(self.skills),
+                self.notes,
+                self.client_note,
+            )
             if part
         )
 

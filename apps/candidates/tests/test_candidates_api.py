@@ -342,3 +342,33 @@ def test_a_pending_recruiter_is_blocked(
 
 def test_anonymous_is_rejected(api_client: APIClient) -> None:
     assert api_client.get(CANDIDATES).status_code == 403
+
+
+def test_client_note_round_trips(
+    recruiter_client: APIClient, recruiter_profile: RecruiterProfile
+) -> None:
+    created = recruiter_client.post(
+        CANDIDATES,
+        {"full_name": "Trương Mỹ Hạnh", "client_note": "Strong on payments, ask about Kafka."},
+        format="json",
+    )
+    assert created.status_code == 201
+    assert created.json()["client_note"] == "Strong on payments, ask about Kafka."
+    candidate = Candidate.objects.get(pk=created.json()["id"])
+    assert candidate.client_note == "Strong on payments, ask about Kafka."
+
+    patched = recruiter_client.patch(
+        f"{CANDIDATES}/{candidate.pk}", {"client_note": "Open to a hybrid role."}, format="json"
+    )
+    assert patched.status_code == 200
+    assert patched.json()["client_note"] == "Open to a hybrid role."
+    assert recruiter_client.get(f"{CANDIDATES}/{candidate.pk}").json()["client_note"] == (
+        "Open to a hybrid role."
+    )
+    # Searchable like the private note, and capped like it.
+    assert names(recruiter_client.get(f'{CANDIDATES}?q="hybrid"')) == ["Trương Mỹ Hạnh"]
+    too_long = recruiter_client.patch(
+        f"{CANDIDATES}/{candidate.pk}", {"client_note": "x" * 4001}, format="json"
+    )
+    assert too_long.status_code == 400
+    assert "client_note" in too_long.json()

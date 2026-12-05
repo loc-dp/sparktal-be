@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 from apps.companies.models import Company
 from apps.hiring.models import Placement
-from apps.hiring.serializers import RecruiterPlacementSerializer
+from apps.hiring.serializers import CompanyPlacementSerializer, RecruiterPlacementSerializer
 from apps.jobs.bounty import (
     BOUNTY_AMOUNT_MESSAGE,
     BOUNTY_PCT_MESSAGE,
@@ -331,14 +331,43 @@ class OpsPlacementRecruiterSerializer(serializers.ModelSerializer[RecruiterProfi
 
 
 class OpsPlacementSerializer(RecruiterPlacementSerializer):
-    """A hire as Sparktal staff read it: what the recruiter sees, and who paid whom."""
+    """A hire as Sparktal staff read it: the bounty itself where the recruiter reads their
+    commission, the payout, and who paid whom."""
 
+    bounty_type = serializers.ChoiceField(
+        choices=BountyType.choices,
+        source="application.job.bounty_type",
+        read_only=True,
+        allow_null=True,
+    )
+    bounty_pct = serializers.IntegerField(
+        source="application.job.bounty_pct", read_only=True, allow_null=True
+    )
+    bounty_amount = serializers.DecimalField(
+        max_digits=15,
+        decimal_places=0,
+        source="application.job.bounty_amount",
+        read_only=True,
+        allow_null=True,
+    )
     company = OpsCompanyRefSerializer(source="application.job.company", read_only=True)
     recruiter = OpsPlacementRecruiterSerializer(source="application.recruiter", read_only=True)
 
     class Meta(RecruiterPlacementSerializer.Meta):
         model = Placement
-        fields = (*RecruiterPlacementSerializer.Meta.fields, "company", "recruiter", "payout_note")
+        fields = (
+            *CompanyPlacementSerializer.Meta.fields,
+            "company_name",
+            "bounty_type",
+            "bounty_pct",
+            "bounty_amount",
+            "payout_status",
+            "paid_amount",
+            "paid_at",
+            "company",
+            "recruiter",
+            "payout_note",
+        )
         read_only_fields = fields
 
 

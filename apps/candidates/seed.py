@@ -279,6 +279,7 @@ POOL_ONLY: list[dict[str, Any]] = [
     {
         "nickname": "NorthStar Talent",
         "full_name": "Đỗ Hải Yến",
+        "client_note": "Senior frontend engineer with six years in consumer e-commerce. Strong fit for a product-led team that ships weekly.",
         "current_title": "Frontend Engineer · Shopee",
         "skills": ["React", "TypeScript", "Next.js", "Tailwind CSS"],
         "years_experience": 6,
@@ -290,6 +291,7 @@ POOL_ONLY: list[dict[str, Any]] = [
     {
         "nickname": "NorthStar Talent",
         "full_name": "Ngô Tuấn Kiệt",
+        "client_note": "Mid-level fullstack engineer who owns features end to end. Good fit for a small team that needs breadth over depth.",
         "current_title": "Fullstack Developer · MoMo",
         "skills": ["React", "Node.js", "GraphQL", "PostgreSQL"],
         "years_experience": 5,
@@ -312,6 +314,7 @@ POOL_ONLY: list[dict[str, Any]] = [
     {
         "nickname": "NorthStar Talent",
         "full_name": "Hồ Quốc Duy",
+        "client_note": "Senior backend engineer, eight years in high-throughput Go services. Ready for a tech-lead track.",
         "current_title": "Backend Engineer · Zalo",
         "skills": ["Go", "Kafka", "PostgreSQL", "Docker"],
         "years_experience": 8,
@@ -369,6 +372,7 @@ def _pool_candidate(row: dict[str, Any], recruiter: RecruiterProfile) -> Candida
             "years_experience": row["years_experience"],
             "expected_salary": row["expected_salary"],
             "notes": POOL_NOTE.format(title=row["current_title"].split(" · ")[0]),
+            "client_note": row.get("client_note", ""),
         },
     )
     if not candidate.cv_file:

@@ -7,8 +7,14 @@ from rest_framework.exceptions import ValidationError
 
 from apps.accounts.models import User
 from apps.companies.models import Company
-from apps.jobs.bounty import HAS_BOUNTY, clean_bounty, has_bounty
-from apps.jobs.models import Job
+from apps.jobs.bounty import (
+    HAS_BOUNTY,
+    clean_bounty,
+    commission_estimate,
+    commission_is_exact,
+    has_bounty,
+)
+from apps.jobs.models import BountyType, Job
 from apps.jobs.tests.admin_helpers import job_change_form
 from apps.jobs.tests.factories import JobFactory
 
@@ -154,3 +160,104 @@ def test_admin_form_saves_one_bounty_and_clears_the_other(staff_client: Client, 
     assert job.bounty_type == "fixed"
     assert job.bounty_amount == 90_000_000
     assert job.bounty_pct is None
+
+
+# --- The commission a headhunter reads instead of the bounty -----------------------------------
+
+
+def unsaved_job(**fields: Any) -> Job:
+    """A job in memory: the estimate reads its fields and never the database."""
+    values: dict[str, Any] = {
+        "bounty_type": BountyType.PCT,
+        "bounty_pct": 18,
+        "bounty_amount": None,
+        "salary_min": None,
+        "salary_max": None,
+    }
+    return Job(**{**values, **fields})
+
+
+def test_fixed_estimate_is_the_amount_and_exact() -> None:
+    job = unsaved_job(
+        bounty_type=BountyType.FIXED,
+        bounty_pct=None,
+        bounty_amount=Decimal(120_000_000),
+        salary_min=Decimal(20_000_000),
+        salary_max=Decimal(30_000_000),
+    )
+
+    assert commission_estimate(job) == Decimal(120_000_000)
+    assert commission_is_exact(job) is True
+
+
+def test_pct_estimate_uses_the_midpoint_times_twelve() -> None:
+    job = unsaved_job(bounty_pct=18, salary_min=Decimal(20_000_000), salary_max=Decimal(30_000_000))
+
+    # 25.000.000 a month, 300.000.000 a year, 18% of it.
+    assert commission_estimate(job) == Decimal(54_000_000)
+    assert commission_is_exact(job) is False
+
+
+@pytest.mark.parametrize("bound", ["salary_min", "salary_max"])
+def test_estimate_from_one_bound(bound: str) -> None:
+    job = unsaved_job(bounty_pct=10, **{bound: Decimal(30_000_000)})
+
+    assert commission_estimate(job) == Decimal(36_000_000)
+    assert commission_is_exact(job) is False
+
+
+def test_estimate_without_salary_is_null() -> None:
+    job = unsaved_job(bounty_pct=18)
+
+    assert commission_estimate(job) is None
+    assert commission_is_exact(job) is False
+
+
+@pytest.mark.parametrize(
+    "bounty",
+    [
+        {"bounty_type": None, "bounty_pct": None},
+        {"bounty_type": BountyType.PCT, "bounty_pct": None},
+        {"bounty_type": BountyType.FIXED, "bounty_pct": None, "bounty_amount": None},
+    ],
+)
+def test_estimate_without_bounty_is_null(bounty: dict[str, Any]) -> None:
+    job = unsaved_job(salary_min=Decimal(20_000_000), salary_max=Decimal(30_000_000), **bounty)
+
+    assert commission_estimate(job) is None
+    assert commission_is_exact(job) is False
+
+
+def test_estimate_rounds_half_up_to_whole_vnd() -> None:
+    # A midpoint of 10.000.001,5 a month: 25% of a year is 30.000.004,5, which rounds up
+    # (banker's rounding would give ...004).
+    job = unsaved_job(bounty_pct=25, salary_min=Decimal(10_000_001), salary_max=Decimal(10_000_002))
+
+    assert commission_estimate(job) == Decimal(30_000_005)
+
+
+def test_estimate_takes_the_whole_numbers_a_fresh_instance_holds() -> None:
+    # Before a save the factory's plain ints are still on the instance.
+    job = unsaved_job(bounty_pct=18, salary_min=20_000_000, salary_max=30_000_000)
+    fixed = unsaved_job(bounty_type=BountyType.FIXED, bounty_pct=None, bounty_amount=5_000_000)
+
+    assert commission_estimate(job) == Decimal(54_000_000)
+    assert commission_estimate(fixed) == Decimal(5_000_000)
+
+
+def test_estimate_is_none_once_it_no_longer_fits_the_commission_field() -> None:
+    # 30% of a year is 3.6 salaries and the commission field holds 15 digits: this salary gives
+    # an estimate of 999.999.999.999.997, one VND more of salary gives 10**15 and reads "Based on
+    # the final salary".
+    fits = unsaved_job(bounty_pct=30, salary_min=None, salary_max=Decimal(277_777_777_777_777))
+    too_big = unsaved_job(bounty_pct=30, salary_min=None, salary_max=Decimal(277_777_777_777_778))
+    fixed = unsaved_job(
+        bounty_type=BountyType.FIXED,
+        bounty_pct=None,
+        bounty_amount=Decimal(10**15 - 1),
+        salary_max=Decimal(10**15 - 1),
+    )
+
+    assert commission_estimate(fits) == Decimal(999_999_999_999_997)
+    assert commission_estimate(too_big) is None
+    assert commission_estimate(fixed) == Decimal(10**15 - 1)

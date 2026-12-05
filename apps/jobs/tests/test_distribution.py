@@ -336,7 +336,8 @@ def test_assign_emails_each_new_recruiter(
         assert message.subject == "You have been assigned a job: Payments Lead"
         assert url in message.body
         assert url in message.alternatives[0][0]
-        assert "18% of annual salary" in message.body
+        assert "Commission: ~113.400.000 ₫ (estimate)" in message.body
+        assert "%" not in message.body
         assert "Open the job" in message.alternatives[0][0]
         assert "/r/marketplace/" not in message.body
 
@@ -475,15 +476,13 @@ def test_set_bounty_applies_to_existing_assignments(
 
     detail = client_for(recruiter_user).get(f"/api/v1/marketplace/jobs/{job.pk}").json()
     assert detail["joined"] is True
-    assert detail["bounty_type"] == "pct"
-    assert detail["bounty_pct"] == 25
+    # 25% of a year at the 52.500.000 midpoint.
+    assert (detail["commission_estimate"], detail["commission_is_exact"]) == ("157500000", False)
 
     set_bounty(job, bounty_type=BountyType.FIXED, bounty_amount=90_000_000)
 
     detail = client_for(recruiter_user).get(f"/api/v1/marketplace/jobs/{job.pk}").json()
-    assert detail["bounty_type"] == "fixed"
-    assert detail["bounty_pct"] is None
-    assert detail["bounty_amount"] == "90000000"
+    assert (detail["commission_estimate"], detail["commission_is_exact"]) == ("90000000", True)
 
 
 def test_set_marketplace_only_on_a_distributed_job() -> None:

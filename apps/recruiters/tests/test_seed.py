@@ -43,3 +43,17 @@ def test_seeded_expertise_uses_values_the_profile_form_accepts() -> None:
     call_command("seed_demo", force=True)
     for profile in RecruiterProfile.objects.all():
         assert clean_expertise(profile.expertise) == profile.expertise
+
+
+def test_northstar_has_a_closed_job_for_the_closed_tab() -> None:
+    from apps.jobs.access import jobs_open_to
+    from apps.jobs.models import JobAssignment
+    from apps.recruiters.api import CLOSED_JOBS
+
+    call_command("seed_demo", force=True)
+    northstar = RecruiterProfile.objects.get(nickname="NorthStar Talent")
+    closed = jobs_open_to(northstar).filter(CLOSED_JOBS)
+    assert closed.filter(title="QA Engineer").exists()
+    assert JobAssignment.objects.filter(
+        job__title="QA Engineer", recruiter=northstar, left_at__isnull=True
+    ).exists()

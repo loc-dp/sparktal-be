@@ -41,7 +41,8 @@ from apps.hiring.placements import (
 )
 from apps.hiring.workflow import Action, available_actions, last_decline, pending_approval
 from apps.jobs.access import can_view_job
-from apps.jobs.models import BountyType, JobStatus
+from apps.jobs.bounty import CommissionEstimateField, CommissionIsExactField
+from apps.jobs.models import JobStatus
 
 
 def requester_name(approval: ApprovalRequest) -> str:
@@ -210,25 +211,11 @@ class CompanyPlacementSerializer(serializers.ModelSerializer[Placement]):
 
 
 class RecruiterPlacementSerializer(CompanyPlacementSerializer):
-    """The same hire as the recruiter who made it reads it: with the bounty and the payout."""
+    """The same hire as the recruiter who made it reads it: with the commission and the payout."""
 
     company_name = serializers.CharField(source="application.job.company.name", read_only=True)
-    bounty_type = serializers.ChoiceField(
-        choices=BountyType.choices,
-        source="application.job.bounty_type",
-        read_only=True,
-        allow_null=True,
-    )
-    bounty_pct = serializers.IntegerField(
-        source="application.job.bounty_pct", read_only=True, allow_null=True
-    )
-    bounty_amount = serializers.DecimalField(
-        max_digits=15,
-        decimal_places=0,
-        source="application.job.bounty_amount",
-        read_only=True,
-        allow_null=True,
-    )
+    commission_estimate = CommissionEstimateField(source="application.job")
+    commission_is_exact = CommissionIsExactField(source="application.job")
     payout_status = serializers.SerializerMethodField()
     paid_amount = serializers.DecimalField(
         max_digits=15, decimal_places=0, read_only=True, allow_null=True
@@ -238,9 +225,8 @@ class RecruiterPlacementSerializer(CompanyPlacementSerializer):
         fields = (
             *CompanyPlacementSerializer.Meta.fields,
             "company_name",
-            "bounty_type",
-            "bounty_pct",
-            "bounty_amount",
+            "commission_estimate",
+            "commission_is_exact",
             "payout_status",
             "paid_amount",
             "paid_at",

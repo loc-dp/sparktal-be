@@ -1,10 +1,72 @@
+from typing import Any
+
+from django import forms
 from django.contrib import admin, messages
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest
+from rest_framework.exceptions import ValidationError as ApiValidationError
 
+from apps.accounts.invites import InviteError, send_password_invite
 from apps.accounts.models import User
+from apps.companies.provisioning import SPARKTAL_INVITER
 from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.provisioning import provision_recruiter
 from apps.recruiters.review import ReviewError, approve_recruiter, reject_recruiter
+
+ADD_FIELDS = ("email", "full_name", "nickname", "phone")
+INVITE_FAILED = "The invite email could not be sent. Nothing was created."
+
+
+class RecruiterAddForm(forms.ModelForm):  # type: ignore[type-arg]
+    """Opens the account while the form is validated, so an unsendable invite is a form error.
+
+    The admin's add view runs in one transaction, but it only learns the outcome of `save`. The
+    account, the profile and the invite therefore happen in `clean`, in a savepoint that a mail
+    failure rolls back, and `save` hands back the profile that was made.
+    """
+
+    email = forms.EmailField(max_length=254)  # what `User.email` holds
+    full_name = forms.CharField(max_length=120)
+    # Not a model field of this form, so the model's own nickname checks stay out of it:
+    # `provision_recruiter` owns them and gives them their messages.
+    nickname = forms.CharField(max_length=60)
+    field_order = ADD_FIELDS
+    by: User  # set by `RecruiterProfileAdmin.get_form`
+    profile: RecruiterProfile
+
+    class Meta:
+        model = RecruiterProfile
+        fields = ("phone",)
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        if self.errors:
+            return cleaned
+        try:
+            with transaction.atomic():
+                self.profile = provision_recruiter(
+                    email=cleaned["email"],
+                    full_name=cleaned["full_name"],
+                    nickname=cleaned["nickname"],
+                    phone=str(cleaned["phone"] or ""),
+                    by=self.by,
+                )
+                send_password_invite(
+                    cleaned["email"], role_label="Headhunter", invited_by=SPARKTAL_INVITER
+                )
+        except ApiValidationError as exc:
+            for field, problems in dict(exc.detail).items():  # type: ignore[arg-type]
+                self.add_error(field, [str(problem) for problem in problems])
+        except InviteError:
+            self.add_error(None, INVITE_FAILED)
+        return cleaned
+
+    def save(self, commit: bool = True) -> RecruiterProfile:
+        return self.profile  # already saved by `clean`
+
+    def save_m2m(self) -> None:
+        """The admin calls this after `save`; the profile has no many-to-many fields to save."""
 
 
 @admin.register(RecruiterProfile)
@@ -21,6 +83,31 @@ class RecruiterProfileAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
         "created_at",
     )
     actions = ("approve_profiles", "reject_profiles")
+
+    def get_form(
+        self, request: HttpRequest, obj: Any = None, change: bool = False, **kwargs: Any
+    ) -> Any:
+        if obj is not None:
+            return super().get_form(request, obj, change=change, **kwargs)
+        assert isinstance(request.user, User)
+        return type("RecruiterAddForm", (RecruiterAddForm,), {"by": request.user})
+
+    def get_fieldsets(self, request: HttpRequest, obj: Any = None) -> Any:
+        if obj is None:
+            return [(None, {"fields": ADD_FIELDS})]
+        return super().get_fieldsets(request, obj)
+
+    def get_readonly_fields(self, request: HttpRequest, obj: Any = None) -> Any:
+        if obj is None:
+            return ()
+        return super().get_readonly_fields(request, obj)
+
+    def save_model(
+        self, request: HttpRequest, obj: RecruiterProfile, form: Any, change: bool
+    ) -> None:
+        if not change:
+            return  # `RecruiterAddForm.clean` has already saved the account and sent the invite
+        super().save_model(request, obj, form, change)
 
     @admin.action(description="Approve selected recruiters", permissions=["change"])
     def approve_profiles(self, request: HttpRequest, queryset: QuerySet[RecruiterProfile]) -> None:

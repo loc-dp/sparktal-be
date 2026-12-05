@@ -71,13 +71,17 @@ COMPANY_COMPONENTS = [
 ]
 
 
+# A headhunter reads the bounty as a commission; a company reads neither.
+BOUNTY_WORDS = ("bounty", "commission")
+
+
 def bounty_keys(node: Any, path: str = "$") -> list[str]:
-    """Where in `node` a dict key mentions the bounty."""
+    """Where in `node` a dict key mentions the bounty or the headhunter's commission."""
     found: list[str] = []
     if isinstance(node, dict):
         for key, value in node.items():
             here = f"{path}.{key}"
-            if "bounty" in str(key).lower():
+            if any(word in str(key).lower() for word in BOUNTY_WORDS):
                 found.append(here)
             found += bounty_keys(value, here)
     elif isinstance(node, list):
@@ -179,9 +183,16 @@ def test_the_payout_walk_finds_what_it_should() -> None:
 
 def test_the_walk_finds_a_bounty_key() -> None:
     """The control: the walker would catch a leak nested in lists and dicts."""
-    leaked = {"results": [{"job": {"bounty_label": "18%"}}], "Bounty": 1}
+    leaked = {
+        "results": [{"job": {"bounty_label": "18%", "commission_estimate": "1"}}],
+        "Bounty": 1,
+    }
 
-    assert bounty_keys(leaked) == ["$.results[0].job.bounty_label", "$.Bounty"]
+    assert bounty_keys(leaked) == [
+        "$.results[0].job.bounty_label",
+        "$.results[0].job.commission_estimate",
+        "$.Bounty",
+    ]
 
 
 def test_openapi_company_components_have_no_bounty() -> None:

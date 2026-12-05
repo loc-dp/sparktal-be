@@ -15,11 +15,12 @@ from apps.candidates.models import Application, Stage
 from apps.chat.models import Channel
 from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
 from apps.jobs.marketplace import annotate_joined_jobs
-from apps.jobs.models import Job
+from apps.jobs.models import Job, JobStatus
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter, recruiter_profile_of
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.serializers import (
     NicknameCheckSerializer,
+    RecruiterJobCountsSerializer,
     RecruiterJobDetailSerializer,
     RecruiterJobSerializer,
     RecruiterOverviewSerializer,
@@ -108,7 +109,25 @@ def _recruiter(view: APIView) -> RecruiterProfile:
     return profile
 
 
-@extend_schema_view(get=extend_schema(operation_id="recruiters_jobs_list", tags=["recruiters"]))
+# What the "closed" tab holds: a closed job, or one the company has deleted.
+CLOSED_JOBS = Q(status=JobStatus.CLOSED) | Q(deleted_at__isnull=False)
+JOB_STATES = ("open", "closed")
+
+
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="recruiters_jobs_list",
+        tags=["recruiters"],
+        parameters=[
+            OpenApiParameter(
+                "state",
+                OpenApiTypes.STR,
+                enum=list(JOB_STATES),
+                description="Only open jobs, or only closed and removed ones; all when absent.",
+            )
+        ],
+    )
+)
 class RecruiterJobsListView(ListAPIView[Job]):
     queryset = Job.objects.none()
     permission_classes = (IsApprovedRecruiter,)
@@ -116,9 +135,32 @@ class RecruiterJobsListView(ListAPIView[Job]):
 
     def get_queryset(self) -> QuerySet[Job]:
         recruiter = _recruiter(self)
-        return annotate_joined_jobs(
-            jobs_open_to(recruiter).select_related("company", "office"), recruiter
+        jobs = jobs_open_to(recruiter)
+        state = self.request.query_params.get("state")
+        if state is not None:
+            if state not in JOB_STATES:
+                raise serializers.ValidationError({"state": ["Pick open or closed."]})
+            jobs = jobs.filter(CLOSED_JOBS) if state == "closed" else jobs.exclude(CLOSED_JOBS)
+        return annotate_joined_jobs(jobs.select_related("company", "office"), recruiter)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="recruiters_jobs_counts_retrieve",
+        tags=["recruiters"],
+        responses=RecruiterJobCountsSerializer,
+    )
+)
+class RecruiterJobCountsView(APIView):
+    """How many jobs sit in each tab of My jobs."""
+
+    permission_classes = (IsApprovedRecruiter,)
+
+    def get(self, request: Request) -> Response:
+        counts = jobs_open_to(_recruiter(self)).aggregate(
+            open=Count("pk", filter=~CLOSED_JOBS), closed=Count("pk", filter=CLOSED_JOBS)
         )
+        return Response(RecruiterJobCountsSerializer(counts).data)
 
 
 @extend_schema_view(get=extend_schema(operation_id="recruiters_jobs_retrieve", tags=["recruiters"]))
@@ -180,21 +222,7 @@ class RecruiterOverviewView(APIView):
             **counts,
             "current_jobs": len(joined),
             "jobs_waiting_for_cv": len(waiting),
-            "waiting_jobs": [
-                {
-                    "id": job.id,
-                    "title": job.title,
-                    "company_name": job.company.name,
-                    "location_label": job.location_label,
-                    "work_model": job.work_model,
-                    "salary_min": job.salary_min,
-                    "salary_max": job.salary_max,
-                    "bounty_type": job.bounty_type,
-                    "bounty_pct": job.bounty_pct,
-                    "bounty_amount": job.bounty_amount,
-                    "published_at": job.published_at,
-                }
-                for job in waiting[:WAITING_LIMIT]
-            ],
+            # The jobs themselves: `WaitingJobSerializer` picks what a headhunter may read.
+            "waiting_jobs": waiting[:WAITING_LIMIT],
         }
         return Response(RecruiterOverviewSerializer(payload).data)

@@ -44,6 +44,7 @@ from apps.candidates.serializers import (
     DuplicateCheckSerializer,
     RecruiterSubmissionSerializer,
     SubmissionCreateSerializer,
+    SubmissionNotesSerializer,
     SubmissionResultSerializer,
 )
 from apps.candidates.tasks import parse_cv
@@ -57,7 +58,7 @@ from apps.jobs.access import (
     jobs_offered_to,
     jobs_open_to,
 )
-from apps.jobs.models import Job
+from apps.jobs.models import Job, JobStatus
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 from apps.recruiters.models import RecruiterProfile
 
@@ -66,6 +67,8 @@ NOT_OPEN = "This job is no longer open for submissions."
 NOT_ASSIGNED = "You are no longer assigned to this job."
 ALREADY_SUBMITTED = "You have already submitted this candidate to this job."
 NO_CV = "Attach a CV, or upload one to this candidate in your talent pool first."
+NOTES_LOCKED = "This candidate's notes can no longer be changed."
+NOTES_JOB_CLOSED = "This job is closed, so the notes can no longer be changed."
 
 
 def submission_target(request: Request, job_id: Any) -> tuple[RecruiterProfile, Job]:
@@ -195,6 +198,7 @@ def my_submissions(request: Request) -> QuerySet[Application]:
         operation_id="recruiters_submissions_list",
         parameters=[
             OpenApiParameter("job", OpenApiTypes.UUID),
+            OpenApiParameter("candidate", OpenApiTypes.UUID),
             OpenApiParameter("stage", OpenApiTypes.STR, enum=[value for value, _ in Stage.choices]),
         ],
     )
@@ -211,6 +215,12 @@ class RecruiterSubmissionListView(ListAPIView[Application]):
                 queryset = queryset.filter(job_id=uuid.UUID(job_id))
             except ValueError as error:
                 raise ValidationError({"job": ["Not a valid job id."]}) from error
+        candidate_id = self.request.query_params.get("candidate")
+        if candidate_id:
+            try:
+                queryset = queryset.filter(candidate_id=uuid.UUID(candidate_id))
+            except ValueError as error:
+                raise ValidationError({"candidate": ["Not a valid candidate id."]}) from error
         stage = self.request.query_params.get("stage")
         if stage:
             if stage not in Stage.values:
@@ -219,18 +229,53 @@ class RecruiterSubmissionListView(ListAPIView[Application]):
         return queryset.order_by("-submitted_at", "-id")
 
 
+class NotesRefused(APIException):
+    status_code = status.HTTP_400_BAD_REQUEST
+    default_code = "notes_refused"
+
+
 @extend_schema_view(
-    get=extend_schema(tags=["submissions"], operation_id="recruiters_submissions_retrieve")
+    get=extend_schema(tags=["submissions"], operation_id="recruiters_submissions_retrieve"),
+    patch=extend_schema(
+        tags=["submissions"],
+        operation_id="recruiters_submissions_partial_update",
+        request=SubmissionNotesSerializer,
+        responses={200: SubmissionDetailSerializer},
+    ),
 )
 class RecruiterSubmissionDetailView(RetrieveAPIView[Application]):
     serializer_class = SubmissionDetailSerializer
     permission_classes = (IsApprovedRecruiter,)
+    http_method_names = ("get", "patch", "head", "options")
     queryset = Application.objects.none()
 
     def get_queryset(self) -> QuerySet[Application]:
         return (
             my_submissions(self.request).select_related("placement").prefetch_related("interviews")
         )
+
+    def patch(self, request: Request, pk: Any) -> Response:
+        """Edit the notes of a CV already sent, while the candidate and the job are still live.
+
+        Whoever was removed from the job may still edit: the CV is theirs. The row is locked so
+        a stage change or a closing job cannot slip in between the checks and the write.
+        """
+        with transaction.atomic():
+            application = get_object_or_404(
+                my_submissions(request).select_for_update(of=("self",)), pk=pk
+            )
+            if application.stage in (Stage.ONBOARDED, Stage.REJECTED):
+                raise NotesRefused(NOTES_LOCKED)
+            job = application.job
+            if job.status != JobStatus.ACTIVE or job.deleted_at is not None:
+                raise NotesRefused(NOTES_JOB_CLOSED)
+            form = SubmissionNotesSerializer(data=request.data, partial=True)
+            form.is_valid(raise_exception=True)
+            if form.validated_data:
+                for field, value in form.validated_data.items():
+                    setattr(application, field, value)
+                application.save(update_fields=list(form.validated_data))
+        return Response(self.get_serializer(self.get_queryset().get(pk=pk)).data)
 
 
 @extend_schema_view(

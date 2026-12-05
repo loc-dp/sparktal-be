@@ -10,7 +10,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User, UserKind
-from apps.jobs.bounty import JoinedBountyReadFields
+from apps.jobs.bounty import CommissionReadFields
 from apps.jobs.models import Job, JobFunction
 from apps.jobs.serializers import BRIEF_FIELDS
 from apps.recruiters.models import RecruiterProfile
@@ -153,12 +153,13 @@ class NicknameCheckSerializer(serializers.Serializer[Any]):
     available = serializers.BooleanField()
 
 
-class RecruiterJobSerializer(JoinedBountyReadFields, serializers.ModelSerializer[Job]):
+class RecruiterJobSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
     company = serializers.SerializerMethodField()
     location_label = serializers.CharField(read_only=True)
     submitted_count = serializers.IntegerField(read_only=True)
     active_count = serializers.IntegerField(read_only=True)
     hired_count = serializers.IntegerField(read_only=True)
+    other_recruiters_count = serializers.IntegerField(read_only=True)
     # A job they were removed from has no held assignment: no joined_at, assigned False.
     assigned = serializers.BooleanField(read_only=True)
     joined_at = serializers.DateTimeField(read_only=True, allow_null=True)
@@ -176,14 +177,14 @@ class RecruiterJobSerializer(JoinedBountyReadFields, serializers.ModelSerializer
             "location_label",
             "salary_min",
             "salary_max",
-            "bounty_type",
-            "bounty_pct",
-            "bounty_amount",
+            "commission_estimate",
+            "commission_is_exact",
             "assigned",
             "joined_at",
             "submitted_count",
             "active_count",
             "hired_count",
+            "other_recruiters_count",
             "last_activity_at",
             "note_for_recruiters",
         )
@@ -193,7 +194,7 @@ class RecruiterJobSerializer(JoinedBountyReadFields, serializers.ModelSerializer
         return {"id": str(job.company_id), "name": job.company.name}
 
 
-class RecruiterJobDetailSerializer(JoinedBountyReadFields, serializers.ModelSerializer[Job]):
+class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
     """A job as its headhunter reads it. `channel_id` comes from an annotation on the queryset
     (`RecruiterJobDetailView`), so a list that reuses this serializer must annotate it too."""
 
@@ -204,6 +205,7 @@ class RecruiterJobDetailSerializer(JoinedBountyReadFields, serializers.ModelSeri
     submitted_count = serializers.IntegerField(read_only=True)
     active_count = serializers.IntegerField(read_only=True)
     hired_count = serializers.IntegerField(read_only=True)
+    other_recruiters_count = serializers.IntegerField(read_only=True)
     channel_id = serializers.UUIDField(read_only=True, allow_null=True)
 
     class Meta:
@@ -219,9 +221,8 @@ class RecruiterJobDetailSerializer(JoinedBountyReadFields, serializers.ModelSeri
             "salary_min",
             "salary_max",
             "pay_basis",
-            "bounty_type",
-            "bounty_pct",
-            "bounty_amount",
+            "commission_estimate",
+            "commission_is_exact",
             "guarantee_days",
             "skills",
             "why_we_need_you",
@@ -238,6 +239,7 @@ class RecruiterJobDetailSerializer(JoinedBountyReadFields, serializers.ModelSeri
             "submitted_count",
             "active_count",
             "hired_count",
+            "other_recruiters_count",
             "channel_id",
         )
         read_only_fields = fields
@@ -251,15 +253,21 @@ class RecruiterJobDetailSerializer(JoinedBountyReadFields, serializers.ModelSeri
         }
 
 
-class WaitingJobSerializer(JoinedBountyReadFields):
+# A job the headhunter holds with no CV on it yet, read from the `Job` itself.
+class WaitingJobSerializer(CommissionReadFields):
     id = serializers.UUIDField()
     title = serializers.CharField()
-    company_name = serializers.CharField()
+    company_name = serializers.CharField(source="company.name")
     location_label = serializers.CharField()
     work_model = serializers.CharField()
     salary_min = serializers.DecimalField(max_digits=15, decimal_places=0, allow_null=True)
     salary_max = serializers.DecimalField(max_digits=15, decimal_places=0, allow_null=True)
     published_at = serializers.DateTimeField(allow_null=True)
+
+
+class RecruiterJobCountsSerializer(serializers.Serializer[dict[str, int]]):
+    open = serializers.IntegerField()
+    closed = serializers.IntegerField()
 
 
 class RecruiterOverviewSerializer(serializers.Serializer[dict[str, Any]]):

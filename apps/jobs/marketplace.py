@@ -74,6 +74,12 @@ def annotate_joined_jobs(
                 filter=Q(assignments__recruiter=recruiter, assignments__left_at__isnull=True),
             ),
             last_stage_change=Max("applications__stage_changed_at", filter=mine),
+            # Both joins above fan the rows out, so count assignments by their own id.
+            other_recruiters_count=Count(
+                "assignments",
+                filter=Q(assignments__left_at__isnull=True) & ~Q(assignments__recruiter=recruiter),
+                distinct=True,
+            ),
         )
         .annotate(last_activity_at=Coalesce("last_stage_change", "joined_at"))
         # Jobs they still hold first, then the removed ones they keep for their CVs.

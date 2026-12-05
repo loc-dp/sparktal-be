@@ -18,7 +18,7 @@ from apps.companies.access import company_of, lock_company, membership_of
 from apps.companies.models import Company, CompanyRole, Office, Team
 from apps.core.documents import validate_document
 from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
-from apps.jobs.bounty import BountyReadFields
+from apps.jobs.bounty import CommissionReadFields
 from apps.jobs.comments import COMMENT_MAX_LENGTH, author_name
 from apps.jobs.functions import guess_function
 from apps.jobs.lifecycle import (
@@ -517,7 +517,7 @@ class JobOverviewSerializer(serializers.Serializer[dict[str, object]]):
     unanswered_questions = serializers.IntegerField()
 
 
-class MarketplaceJobListItemSerializer(BountyReadFields, serializers.ModelSerializer[Job]):
+class MarketplaceJobListItemSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
     company = serializers.SerializerMethodField()
     location_label = serializers.CharField(read_only=True)
     joined = serializers.BooleanField(read_only=True)
@@ -536,9 +536,8 @@ class MarketplaceJobListItemSerializer(BountyReadFields, serializers.ModelSerial
             "salary_min",
             "salary_max",
             "pay_basis",
-            "bounty_type",
-            "bounty_pct",
-            "bounty_amount",
+            "commission_estimate",
+            "commission_is_exact",
             "skills",
             "why_we_need_you",
             "published_at",

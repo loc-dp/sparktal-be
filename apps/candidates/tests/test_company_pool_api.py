@@ -174,3 +174,31 @@ def test_a_recruiter_gets_404(recruiter_client: APIClient) -> None:
 
 def test_anonymous_is_refused(api_client: APIClient) -> None:
     assert api_client.get(POOL).status_code in (401, 403)
+
+
+def keys_of(payload: Any) -> set[str]:
+    """Every key at every depth, so a note cannot hide in a nested object."""
+    if isinstance(payload, dict):
+        return {*payload, *(key for value in payload.values() for key in keys_of(value))}
+    if isinstance(payload, list):
+        return {key for item in payload for key in keys_of(item)}
+    return set()
+
+
+def test_company_pool_has_no_private_or_client_note(
+    client_for: ClientFor, company_ta: User, job: Job, recruiter_profile: RecruiterProfile
+) -> None:
+    candidate = CandidateFactory(
+        owner=recruiter_profile,
+        notes="PRIVATE-NOTE-TEXT",
+        client_note="CLIENT-NOTE-TEXT",
+    )
+    submit(job, recruiter_profile, "", candidate=candidate)
+
+    response = client_for(company_ta).get(POOL)
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert not {"notes", "client_note"} & keys_of(response.json())
+    assert "PRIVATE-NOTE-TEXT" not in response.content.decode()
+    assert "CLIENT-NOTE-TEXT" not in response.content.decode()

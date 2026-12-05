@@ -99,3 +99,14 @@ def test_seed_identity_and_assessment_are_stable() -> None:
         a.reason_for_leaving and a.motivation and a.consultant_note
         for a in Application.objects.all()
     )
+
+
+def test_some_pool_profiles_carry_a_note_for_the_client() -> None:
+    call_command("seed_demo", "--force")
+    noted = Candidate.objects.exclude(client_note="")
+    assert noted.count() == 3
+    assert not noted.filter(applications__isnull=False).exists()
+    assert (
+        Candidate.objects.filter(owner__nickname="Bluefin Search").exclude(client_note="").count()
+        == 0
+    )

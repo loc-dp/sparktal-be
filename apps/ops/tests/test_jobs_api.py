@@ -77,7 +77,15 @@ DETAIL_KEYS = {
     "assignments",
 }
 # On the marketplace detail only because it is a recruiter looking at the job.
-RECRUITER_ONLY = {"joined", "submitted_count", "channel_id", "created_at"}
+RECRUITER_ONLY = {
+    "joined",
+    "submitted_count",
+    "channel_id",
+    "created_at",
+    # A headhunter reads the bounty as a commission; Sparktal reads the bounty itself.
+    "commission_estimate",
+    "commission_is_exact",
+}
 
 Commit = Callable[..., Any]
 

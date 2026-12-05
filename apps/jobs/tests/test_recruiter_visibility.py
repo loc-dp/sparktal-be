@@ -517,42 +517,33 @@ def schema_components() -> dict[str, Any]:
     return cast(dict[str, Any], yaml.safe_load(yaml.safe_dump(schema))["components"]["schemas"])
 
 
-BOUNTY_TYPE_REF = {"$ref": "#/components/schemas/BountyTypeEnum"}
-
-
-@pytest.mark.parametrize("name", ["MarketplaceJob", "MarketplaceJobListItem"])
-def test_marketplace_schema_has_a_bounty_for_sure(
+@pytest.mark.parametrize(
+    "name",
+    [
+        "MarketplaceJob",
+        "MarketplaceJobListItem",
+        "RecruiterJob",
+        "RecruiterJobDetail",
+        "WaitingJob",
+        "RecruiterPlacement",
+    ],
+)
+def test_headhunter_schema_has_the_commission_and_no_bounty(
     name: str, schema_components: dict[str, Any]
 ) -> None:
-    properties = schema_components[name]["properties"]
+    component = schema_components[name]
+    properties = component["properties"]
 
-    assert BOUNTY_TYPE_REF in (
-        properties["bounty_type"].get("allOf") or [properties["bounty_type"]]
+    assert not {"bounty_type", "bounty_pct", "bounty_amount"} & set(properties)
+    estimate = properties["commission_estimate"]
+    assert (estimate["type"], estimate["format"], estimate["nullable"]) == (
+        "string",
+        "decimal",
+        True,
     )
-    assert not properties["bounty_type"].get("nullable")
-    assert "oneOf" not in properties["bounty_type"]
-    assert (properties["bounty_pct"]["minimum"], properties["bounty_pct"]["maximum"]) == (5, 30)
-    assert properties["bounty_pct"]["nullable"] is True
-    assert properties["bounty_amount"]["nullable"] is True
-    assert {"bounty_type", "bounty_pct", "bounty_amount"} <= set(
-        schema_components[name]["required"]
-    )
-
-
-@pytest.mark.parametrize("name", ["RecruiterJob", "WaitingJob"])
-def test_joined_job_schema_may_have_no_bounty_type_but_never_blank(
-    name: str, schema_components: dict[str, Any]
-) -> None:
-    properties = schema_components[name]["properties"]
-    bounty_type = properties["bounty_type"]
-
-    assert bounty_type["nullable"] is True
-    branches = bounty_type.get("oneOf") or bounty_type.get("anyOf") or []
-    assert BOUNTY_TYPE_REF in branches
-    assert {"$ref": "#/components/schemas/BlankEnum"} not in branches
-    assert (properties["bounty_pct"]["minimum"], properties["bounty_pct"]["maximum"]) == (5, 30)
-    assert properties["bounty_pct"]["nullable"] is True
-    assert properties["bounty_amount"]["nullable"] is True
+    assert properties["commission_is_exact"]["type"] == "boolean"
+    assert not properties["commission_is_exact"].get("nullable")
+    assert {"commission_estimate", "commission_is_exact"} <= set(component["required"])
 
 
 # --- Headhunter visibility without invites: assigned, or already holding a CV on it.

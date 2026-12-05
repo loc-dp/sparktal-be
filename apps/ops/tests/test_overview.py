@@ -147,7 +147,7 @@ def test_overview_queue_item_has_the_ops_job_list_shape(staff_client: APIClient)
     assert set(item) == ITEM_KEYS
     assert item["title"] == "Payments Lead"
     assert item["company"] == {"id": str(company.pk), "name": "Vela Pay"}
-    assert item["team_name"] == "Payments"
+    assert item["team_names"] == ["Payments"]
     assert item["status"] == "pending"
     assert item["posted_at"] is not None
     assert item["published_at"] is None
@@ -166,7 +166,7 @@ def test_overview_queue_item_without_a_team(staff_client: APIClient) -> None:
     (item,) = staff_client.get(OVERVIEW).json()["queue"]
 
     assert item["id"] == str(job.pk)
-    assert item["team_name"] is None
+    assert item["team_names"] == []
     assert item["recruiters_working"] == 0
 
 
@@ -177,6 +177,7 @@ def test_overview_queries_do_not_grow_with_the_queue(
     for age in range(QUEUE_LIMIT):
         job = queued_job(company, posted_ago_days=age + 1, team=TeamFactory(company=company))
         JobAssignmentFactory(job=job)
-    # Session and user, then five reads for the page; none of them per queued job.
-    with django_assert_max_num_queries(7):
+    # Session and user, then six reads for the page (the queue's teams among them); none of
+    # them per queued job.
+    with django_assert_max_num_queries(8):
         assert len(staff_client.get(OVERVIEW).json()["queue"]) == QUEUE_LIMIT

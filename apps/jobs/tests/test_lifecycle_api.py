@@ -10,13 +10,19 @@ from rest_framework.test import APIClient, APIRequestFactory
 from apps.accounts.models import User
 from apps.companies.models import Team
 from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory, TeamFactory
-from apps.jobs.access import NOT_YOURS
+from apps.jobs.access import NOT_YOURS, can_view_job
 from apps.jobs.lifecycle import REQUIRED_MESSAGES, close_job, delete_job, post_job
 from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobStatus
 from apps.jobs.proposals import propose_change
-from apps.jobs.serializers import PRIVATE_JOB_TEAM_MESSAGE, JobSerializer
+from apps.jobs.serializers import JobSerializer
 from apps.jobs.tests.conftest import TeamWorld
 from apps.jobs.tests.factories import JobFactory
+from apps.jobs.viewers import (
+    FOREIGN_TEAM,
+    PICK_TEAM,
+    PRIVATE_JOB_TEAM_MESSAGE,
+    set_job_audience,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -62,7 +68,7 @@ def test_create_draft_with_title_only(team_world: TeamWorld, client_for: ClientF
     assert response.status_code == 201
     assert response.data["status"] == "draft"
     job = Job.objects.get(pk=response.data["id"])
-    assert job.team_id == team_world.team_a.pk
+    assert [team.pk for team in job.teams.all()] == [team_world.team_a.pk]
 
 
 def test_create_with_intent_post_needs_full_jd(
@@ -72,7 +78,7 @@ def test_create_with_intent_post_needs_full_jd(
 
     response = client_for(team_world.admin).post(
         "/api/v1/jobs",
-        {"title": "Idea", "intent": "post", "team": str(team_world.team_a.pk)},
+        {"title": "Idea", "intent": "post", "teams": [str(team_world.team_a.pk)]},
         format="json",
     )
 
@@ -84,7 +90,7 @@ def test_create_with_intent_post_needs_full_jd(
 def test_create_with_intent_post_by_admin(team_world: TeamWorld, client_for: ClientFor) -> None:
     response = client_for(team_world.admin).post(
         "/api/v1/jobs",
-        _body(team_world, intent="post", team=str(team_world.team_a.pk)),
+        _body(team_world, intent="post", teams=[str(team_world.team_a.pk)]),
         format="json",
     )
 
@@ -119,11 +125,12 @@ def test_create_with_intent_post_by_ta_without_publish_is_403_and_rolled_back(
 
 def test_ta_ignores_a_team_in_the_payload(team_world: TeamWorld, client_for: ClientFor) -> None:
     response = client_for(team_world.ta_draft).post(
-        "/api/v1/jobs", {"title": "Idea", "team": str(team_world.team_b.pk)}, format="json"
+        "/api/v1/jobs", {"title": "Idea", "teams": [str(team_world.team_b.pk)]}, format="json"
     )
 
     assert response.status_code == 201
-    assert Job.objects.get(pk=response.data["id"]).team_id == team_world.team_a.pk
+    job = Job.objects.get(pk=response.data["id"])
+    assert [team.pk for team in job.teams.all()] == [team_world.team_a.pk]
 
 
 def test_admin_must_pick_team(team_world: TeamWorld, client_for: ClientFor) -> None:
@@ -131,13 +138,14 @@ def test_admin_must_pick_team(team_world: TeamWorld, client_for: ClientFor) -> N
 
     missing = client.post("/api/v1/jobs", {"title": "Idea"}, format="json")
     picked = client.post(
-        "/api/v1/jobs", {"title": "Idea", "team": str(team_world.team_b.pk)}, format="json"
+        "/api/v1/jobs", {"title": "Idea", "teams": [str(team_world.team_b.pk)]}, format="json"
     )
 
     assert missing.status_code == 400
-    assert missing.data == {"team": ["Pick the team this job belongs to."]}
+    assert missing.data == {"teams": [PICK_TEAM]}
     assert picked.status_code == 201
-    assert Job.objects.get(pk=picked.data["id"]).team_id == team_world.team_b.pk
+    job = Job.objects.get(pk=picked.data["id"])
+    assert [team.pk for team in job.teams.all()] == [team_world.team_b.pk]
 
 
 def test_admin_of_a_company_without_teams_needs_no_team(client_for: ClientFor) -> None:
@@ -147,7 +155,7 @@ def test_admin_of_a_company_without_teams_needs_no_team(client_for: ClientFor) -
     response = client_for(admin).post("/api/v1/jobs", {"title": "Idea"}, format="json")
 
     assert response.status_code == 201
-    assert response.data["team"] is None
+    assert response.data["teams"] == []
 
 
 def test_admin_cannot_link_a_team_of_another_company(
@@ -155,13 +163,15 @@ def test_admin_cannot_link_a_team_of_another_company(
 ) -> None:
     foreign: Team = TeamFactory()
 
+    before = Job.objects.count()
+
     response = client_for(team_world.admin).post(
-        "/api/v1/jobs", {"title": "Idea", "team": str(foreign.pk)}, format="json"
+        "/api/v1/jobs", {"title": "Idea", "teams": [str(foreign.pk)]}, format="json"
     )
 
     assert response.status_code == 400
-    assert "team" in response.data
-    assert not Job.objects.filter(team=foreign).exists()
+    assert response.data == {"teams": [FOREIGN_TEAM]}
+    assert Job.objects.count() == before
 
 
 def test_hm_cannot_create_job(team_world: TeamWorld, client_for: ClientFor) -> None:
@@ -322,7 +332,7 @@ def test_job_payload_carries_permissions(team_world: TeamWorld, client_for: Clie
     assert len(ta["permissions"]) == 9
 
 
-def test_list_rows_carry_team_name_and_no_permissions(
+def test_list_rows_carry_team_names_and_no_permissions(
     team_world: TeamWorld, client_for: ClientFor
 ) -> None:
     client = client_for(team_world.admin)
@@ -338,7 +348,7 @@ def test_list_rows_carry_team_name_and_no_permissions(
     assert len(more_rows) == len(baseline)
 
     row = next(r for r in response.data["results"] if r["id"] == str(team_world.job_a.pk))
-    assert row["team_name"] == "Payments"
+    assert row["team_names"] == ["Payments"]
     assert "permissions" not in row
 
 
@@ -366,7 +376,7 @@ def test_create_with_intent_submit_by_someone_who_can_post_is_403(
 
     response = client_for(getattr(team_world, who)).post(
         "/api/v1/jobs",
-        _body(team_world, intent="submit", team=str(team_world.team_a.pk)),
+        _body(team_world, intent="submit", teams=[str(team_world.team_a.pk)]),
         format="json",
     )
 
@@ -394,24 +404,25 @@ def test_ta_with_a_team_in_the_payload_never_gets_a_team_error(
     foreign: Team = TeamFactory()
 
     response = client_for(team_world.ta_draft).post(
-        "/api/v1/jobs", {"title": "Idea", "team": str(foreign.pk)}, format="json"
+        "/api/v1/jobs", {"title": "Idea", "teams": [str(foreign.pk)]}, format="json"
     )
 
     assert response.status_code == 201
-    assert Job.objects.get(pk=response.data["id"]).team_id == team_world.team_a.pk
+    job = Job.objects.get(pk=response.data["id"])
+    assert [team.pk for team in job.teams.all()] == [team_world.team_a.pk]
 
 
-def test_admin_without_teams_may_send_team_null(client_for: ClientFor) -> None:
+def test_admin_without_teams_may_send_no_team(client_for: ClientFor) -> None:
     company = CompanyFactory()
     admin = CompanyMembershipFactory(company=company, role="admin", team=None).user
     client = client_for(admin)
 
-    created = client.post("/api/v1/jobs", {"title": "Idea", "team": None}, format="json")
-    patched = client.patch(f"/api/v1/jobs/{created.data['id']}", {"team": None}, format="json")
+    created = client.post("/api/v1/jobs", {"title": "Idea", "teams": []}, format="json")
+    patched = client.patch(f"/api/v1/jobs/{created.data['id']}", {"teams": []}, format="json")
 
     assert created.status_code == 201
     assert patched.status_code == 200
-    assert patched.data["team"] is None
+    assert patched.data["teams"] == []
 
 
 def test_admin_with_teams_cannot_patch_team_to_null(
@@ -419,16 +430,15 @@ def test_admin_with_teams_cannot_patch_team_to_null(
 ) -> None:
     client = client_for(team_world.admin)
 
-    response = client.patch(f"/api/v1/jobs/{team_world.job_b.pk}", {"team": None}, format="json")
+    response = client.patch(f"/api/v1/jobs/{team_world.job_b.pk}", {"teams": []}, format="json")
     untouched = client.patch(
         f"/api/v1/jobs/{team_world.job_b.pk}", {"note_for_recruiters": "x"}, format="json"
     )
 
     assert response.status_code == 400
-    assert response.data == {"team": ["Pick the team this job belongs to."]}
+    assert response.data == {"teams": [PICK_TEAM]}
     assert untouched.status_code == 200
-    team_world.job_b.refresh_from_db()
-    assert team_world.job_b.team_id == team_world.team_b.pk
+    assert [team.pk for team in team_world.job_b.teams.all()] == [team_world.team_b.pk]
 
 
 # --- A PATCH writes onto the job as it is when it saves, not as it was read -------------------
@@ -534,7 +544,7 @@ def test_a_patch_updates_only_the_changed_columns(
     assert len(updates) == 1
     assert '"title"' in updates[0]
     assert '"updated_at"' in updates[0]
-    for column in ('"status"', '"deleted_at"', '"closed_at"', '"published_at"', '"team_id"'):
+    for column in ('"status"', '"deleted_at"', '"closed_at"', '"published_at"'):
         assert column not in updates[0]
 
 
@@ -556,18 +566,20 @@ def test_patch_with_intent_post_by_ta_without_publish_rolls_back_the_edit(
 
 
 def test_admin_cannot_move_a_members_draft_either(team_world: TeamWorld) -> None:
-    # The API never shows an admin a member's draft; the rule holds for it all the same.
-    request = APIRequestFactory().patch("/")
-    request.user = team_world.admin
-    serializer = JobSerializer(
-        _draft(team_world),
-        data={"team": str(team_world.team_b.pk)},
-        partial=True,
-        context={"request": request},
-    )
+    # The API never shows an admin a member's draft (an edit of it is a 403 before this rule is
+    # reached); the rule holds for it all the same.
+    draft = _draft(team_world)
 
-    assert not serializer.is_valid()
-    assert serializer.errors == {"team": [PRIVATE_JOB_TEAM_MESSAGE]}
+    with pytest.raises(ValidationError) as refused:
+        set_job_audience(
+            draft,
+            actor=team_world.admin,
+            team_ids=[team_world.team_b.pk],
+            viewer_ids=None,
+            created=False,
+        )
+    assert refused.value.detail == {"teams": [PRIVATE_JOB_TEAM_MESSAGE]}
+    assert [team.pk for team in draft.teams.all()] == [team_world.team_a.pk]
 
 
 def test_admin_moving_a_submitted_job_of_a_member_is_400(
@@ -576,13 +588,12 @@ def test_admin_moving_a_submitted_job_of_a_member_is_400(
     job = _draft(team_world, status=JobStatus.SUBMITTED)
 
     response = client_for(team_world.admin).patch(
-        f"/api/v1/jobs/{job.pk}", {"team": str(team_world.team_b.pk)}, format="json"
+        f"/api/v1/jobs/{job.pk}", {"teams": [str(team_world.team_b.pk)]}, format="json"
     )
 
     assert response.status_code == 400
-    assert response.data == {"team": [PRIVATE_JOB_TEAM_MESSAGE]}
-    job.refresh_from_db()
-    assert job.team_id == team_world.team_a.pk
+    assert response.data == {"teams": [PRIVATE_JOB_TEAM_MESSAGE]}
+    assert [team.pk for team in job.teams.all()] == [team_world.team_a.pk]
 
 
 def test_admin_sending_the_same_team_on_a_members_submitted_job_is_fine(
@@ -592,13 +603,14 @@ def test_admin_sending_the_same_team_on_a_members_submitted_job_is_fine(
 
     response = client_for(team_world.admin).patch(
         f"/api/v1/jobs/{job.pk}",
-        {"team": str(team_world.team_a.pk), "title": "Renamed"},
+        {"teams": [str(team_world.team_a.pk)], "title": "Renamed"},
         format="json",
     )
 
     assert response.status_code == 200
     job.refresh_from_db()
-    assert (job.team_id, job.title) == (team_world.team_a.pk, "Renamed")
+    assert job.title == "Renamed"
+    assert [team.pk for team in job.teams.all()] == [team_world.team_a.pk]
 
 
 @pytest.mark.parametrize("status", [JobStatus.DRAFT, JobStatus.SUBMITTED])
@@ -608,15 +620,14 @@ def test_admin_may_move_their_own_private_job(
     job = _draft(team_world, status=status, created_by=team_world.admin)
 
     response = client_for(team_world.admin).patch(
-        f"/api/v1/jobs/{job.pk}", {"team": str(team_world.team_b.pk)}, format="json"
+        f"/api/v1/jobs/{job.pk}", {"teams": [str(team_world.team_b.pk)]}, format="json"
     )
 
     assert response.status_code == 200
-    job.refresh_from_db()
-    assert job.team_id == team_world.team_b.pk
+    assert [team.pk for team in job.teams.all()] == [team_world.team_b.pk]
 
 
-def test_moving_a_posted_job_withdraws_its_pending_proposals(
+def test_moving_a_posted_job_keeps_its_authors_proposals(
     team_world: TeamWorld, client_for: ClientFor
 ) -> None:
     job = _draft(team_world, status=JobStatus.ACTIVE)
@@ -631,7 +642,7 @@ def test_moving_a_posted_job_withdraws_its_pending_proposals(
 
     kept = client.patch(
         f"/api/v1/jobs/{job.pk}",
-        {"team": str(team_world.team_a.pk), "note_for_recruiters": "x"},
+        {"teams": [str(team_world.team_a.pk)], "note_for_recruiters": "x"},
         format="json",
     )
     proposal.refresh_from_db()
@@ -639,11 +650,15 @@ def test_moving_a_posted_job_withdraws_its_pending_proposals(
     assert proposal.status == ChangeStatus.PENDING
 
     moved = client.patch(
-        f"/api/v1/jobs/{job.pk}", {"team": str(team_world.team_b.pk)}, format="json"
+        f"/api/v1/jobs/{job.pk}", {"teams": [str(team_world.team_b.pk)]}, format="json"
     )
 
+    # Spec 2026-12-05 §5.3: the author still sees the job they created wherever it moves, so
+    # what they proposed stands. Only proposals of people who lost the job are withdrawn
+    # (`test_proposals_of_people_who_lost_the_job_are_withdrawn`).
     assert moved.status_code == 200
+    assert can_view_job(team_world.ta_draft, job)
     proposal.refresh_from_db()
     other.refresh_from_db()
-    assert proposal.status == ChangeStatus.WITHDRAWN
+    assert proposal.status == ChangeStatus.PENDING
     assert other.status == ChangeStatus.PENDING

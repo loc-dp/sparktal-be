@@ -19,7 +19,7 @@ from apps.jobs.access import (
 )
 from apps.jobs.models import Job, JobStatus
 from apps.jobs.tests.conftest import TeamWorld
-from apps.jobs.tests.factories import JobFactory
+from apps.jobs.tests.factories import JobFactory, remove_viewer
 
 pytestmark = pytest.mark.django_db
 
@@ -133,3 +133,16 @@ def test_only_admins_and_talent_acquisition_create_jobs(team_world: TeamWorld) -
     assert can_create_jobs(team_world.ta_draft)
     assert not can_create_jobs(team_world.hm_a)
     assert not can_create_jobs(None)
+
+
+def test_the_author_keeps_their_rights_off_the_viewer_list(team_world: TeamWorld) -> None:
+    """Spec 2026-12-05 §5.3: the viewer list only gates seeing; the author sees their own job
+    by authorship, so what they may do to it is unchanged."""
+    for user, expected in (
+        (team_world.ta_draft, {"propose"}),
+        (team_world.ta_publish, {"edit", "close"}),
+    ):
+        job = team_a_job(team_world, JobStatus.ACTIVE, user)
+        remove_viewer(job, user)
+
+        assert granted(job_permissions(user, job)) == expected, user.email

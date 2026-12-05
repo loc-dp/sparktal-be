@@ -8,9 +8,9 @@ from django.core.mail import EmailMultiAlternatives
 from django.utils.text import capfirst
 
 from apps.accounts.models import User, UserKind
-from apps.companies.models import CompanyMembership, CompanyRole
+from apps.companies.models import CompanyRole
 from apps.core.emails import build_email
-from apps.jobs.access import can_change_job
+from apps.jobs.access import can_change_job, members_who_can_view
 from apps.jobs.bounty import commission_estimate, commission_is_exact
 from apps.jobs.models import (
     ChangeKind,
@@ -32,15 +32,17 @@ def send_safely(message: EmailMultiAlternatives) -> None:
         logger.exception("Could not send email %r to %s", message.subject, message.to)
 
 
+def _admins_who_can_view(job: Job) -> list[User]:
+    """The company's active admins who see `job`: every one of them unless it is someone else's
+    draft or deleted. One query (`members_who_can_view`)."""
+    return [user for user in members_who_can_view(job) if user.membership.role == CompanyRole.ADMIN]
+
+
 def notify_admins_job_submitted(job: Job) -> None:
     """Tell every active admin of the company that `job` waits for them to post."""
     try:
         requester = job.created_by
-        admins = list(
-            CompanyMembership.objects.filter(
-                company_id=job.company_id, role=CompanyRole.ADMIN, user__is_active=True
-            ).select_related("user")
-        )
+        admins = _admins_who_can_view(job)
         context = {
             "job_title": job.title,
             "requester_name": (
@@ -51,11 +53,11 @@ def notify_admins_job_submitted(job: Job) -> None:
     except Exception:
         logger.exception("Could not prepare the job submitted email for job %s", job.pk)
         return
-    for membership in admins:
+    for admin in admins:
         try:
-            message = build_email("email/job_submitted", membership.user.email, context)
+            message = build_email("email/job_submitted", admin.email, context)
         except Exception:
-            logger.exception("Could not build the job submitted email for %s", membership.user)
+            logger.exception("Could not build the job submitted email for %s", admin)
             continue
         send_safely(message)
 
@@ -74,19 +76,15 @@ def notify_admins_change_requested(change: JobChangeRequest) -> None:
             "kind_label": change.get_kind_display().lower(),
             "job_url": f"{settings.FRONTEND_URL}/jobs/{job.pk}",
         }
-        admins = list(
-            CompanyMembership.objects.filter(
-                company_id=job.company_id, role=CompanyRole.ADMIN, user__is_active=True
-            ).select_related("user")
-        )
+        admins = _admins_who_can_view(job)
     except Exception:
         logger.exception("Could not prepare the change requested email for %s", change.pk)
         return
-    for membership in admins:
+    for admin in admins:
         try:
-            message = build_email("email/change_requested", membership.user.email, context)
+            message = build_email("email/change_requested", admin.email, context)
         except Exception:
-            logger.exception("Could not build the change requested email for %s", membership.user)
+            logger.exception("Could not build the change requested email for %s", admin)
             continue
         send_safely(message)
 
@@ -204,12 +202,7 @@ def _comment_recipients(comment: JobComment) -> list[User]:
         return [comment.parent.author] if comment.parent.author is not None else []
     if comment.from_recruiter:
         # The people `can_change_job` lets answer: every admin, and the creator when they may edit.
-        recipients = [
-            membership.user
-            for membership in CompanyMembership.objects.filter(
-                company_id=job.company_id, role=CompanyRole.ADMIN
-            ).select_related("user")
-        ]
+        recipients = _admins_who_can_view(job)
         creator = job.created_by
         if creator is not None and can_change_job(creator, job):
             recipients.append(creator)
@@ -267,6 +260,8 @@ def notify_comment_posted(comment: JobComment) -> None:
             else "email/comment_from_company"
         )
         recipients = _comment_recipients(fresh)
+        # Company readers in one query; a headhunter is checked on their own rule below.
+        company_readers = {user.pk for user in members_who_can_view(job)}
     except Exception:
         logger.exception("Could not prepare the comment email for %s", comment.pk)
         return
@@ -279,7 +274,11 @@ def notify_comment_posted(comment: JobComment) -> None:
                 or not user.is_active
                 or user.pk == fresh.author_id
                 or address in told
-                or not can_read_comments(user, job)
+                or not (
+                    can_read_comments(user, job)
+                    if user.kind == UserKind.RECRUITER
+                    else user.pk in company_readers
+                )
             ):
                 continue
             company_name = str(job.company.name)

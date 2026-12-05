@@ -20,10 +20,12 @@ from apps.companies.members import (
     set_locked,
     update_member,
 )
-from apps.companies.models import Company, CompanyMembership, CompanyRole
+from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
 from apps.companies.tests.factories import CompanyMembershipFactory, TeamFactory
-from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobChangeRequest, JobStatus
-from apps.jobs.tests.factories import JobFactory
+from apps.jobs.access import can_view_job, jobs_visible_to
+from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobChangeRequest, JobStatus, JobViewer
+from apps.jobs.tests.conftest import TeamWorld, team_world  # noqa: F401  (team_world: the fixture)
+from apps.jobs.tests.factories import JobFactory, add_viewer
 
 pytestmark = pytest.mark.django_db
 
@@ -196,14 +198,100 @@ def test_moving_member_takes_private_drafts_along(company: Company) -> None:
 
     update_member(m, team=new)
 
-    def team_of(job: Job) -> object:
-        job.refresh_from_db()
-        return job.team
+    def teams_of(job: Job) -> list[Team]:
+        return list(job.teams.all())
 
-    assert team_of(draft) == new
-    assert team_of(submitted) == new
-    assert team_of(active) == old
-    assert team_of(others_draft) == old
+    assert teams_of(draft) == [new]
+    assert teams_of(submitted) == [new]
+    assert teams_of(active) == [old]
+    assert teams_of(others_draft) == [old]
+
+
+# --- Spec 2026-12-05 §5.3: a member sees a job only once someone lists them on it.
+
+
+def _viewer_emails(job: Job) -> list[str]:
+    return sorted(job.viewers.values_list("membership__user__email", flat=True))
+
+
+def test_new_member_sees_no_existing_job(team_world: TeamWorld) -> None:  # noqa: F811
+    w = team_world
+
+    joined = invite_member(
+        w.company,
+        email="new.hm@orbit.vn",
+        full_name="New HM",
+        role=CompanyRole.HIRING_MANAGER,
+        team=w.team_a,
+    )
+
+    newcomer = User.objects.get(pk=joined.user_id)
+    assert not JobViewer.objects.filter(membership=joined).exists()
+    assert list(jobs_visible_to(newcomer)) == []
+    assert not can_view_job(newcomer, w.job_a)
+
+
+def test_team_move_drops_every_viewer_row(team_world: TeamWorld) -> None:  # noqa: F811
+    w = team_world
+    # This job lists team B too, so the move lands the member in one of its teams.
+    both = JobFactory(company=w.company, created_by=w.admin, team=w.team_a, title="Shared")
+    add_viewer(both, w.hm_b)
+    assert w.hm_a.membership.job_views.count() == 2  # job_a and `both`
+
+    update_member(w.hm_a.membership, team=w.team_b)
+
+    assert not JobViewer.objects.filter(membership__user=w.hm_a).exists()
+    mover = User.objects.get(pk=w.hm_a.pk)
+    assert list(jobs_visible_to(mover)) == []
+    assert not can_view_job(mover, both)
+    # Nobody else lost a row.
+    assert _viewer_emails(both) == sorted([w.ta_publish.email, w.ta_draft.email, w.hm_b.email])
+
+
+def test_becoming_admin_drops_viewer_rows_and_sees_everything(team_world: TeamWorld) -> None:  # noqa: F811
+    w = team_world
+    others_draft = JobFactory(
+        company=w.company, created_by=w.ta_draft, status=JobStatus.DRAFT, title="Not yours"
+    )
+
+    update_member(w.hm_a.membership, role=CompanyRole.ADMIN)
+
+    assert not JobViewer.objects.filter(membership__user=w.hm_a).exists()
+    promoted = User.objects.get(pk=w.hm_a.pk)
+    assert set(jobs_visible_to(promoted)) == {w.job_a, w.job_b}
+    assert not can_view_job(promoted, others_draft)
+
+
+def test_role_change_inside_the_team_keeps_viewer_rows(team_world: TeamWorld) -> None:  # noqa: F811
+    w = team_world
+
+    update_member(w.hm_a.membership, role=CompanyRole.TALENT_ACQUISITION)
+
+    assert _viewer_emails(w.job_a) == sorted([w.ta_publish.email, w.ta_draft.email, w.hm_a.email])
+
+
+def test_private_drafts_follow_their_author(team_world: TeamWorld) -> None:  # noqa: F811
+    w = team_world
+    draft = JobFactory(
+        company=w.company, created_by=w.ta_draft, status=JobStatus.DRAFT, title="Draft"
+    )
+    submitted = JobFactory(
+        company=w.company, created_by=w.ta_draft, status=JobStatus.SUBMITTED, title="Sent"
+    )
+    posted = JobFactory(
+        company=w.company, created_by=w.ta_draft, status=JobStatus.ACTIVE, title="Posted"
+    )
+
+    update_member(w.ta_draft.membership, team=w.team_b)
+
+    for job in (draft, submitted):
+        assert list(job.teams.all()) == [w.team_b], job.title
+        assert _viewer_emails(job) == [w.ta_draft.email], job.title
+    # A posted job stays with the team it was posted in, and its other viewers keep it.
+    assert list(posted.teams.all()) == [w.team_a]
+    assert _viewer_emails(posted) == sorted([w.ta_publish.email, w.hm_a.email])
+    author = User.objects.get(pk=w.ta_draft.pk)
+    assert set(jobs_visible_to(author)) == {draft, submitted, posted}
 
 
 def test_removing_member_withdraws_their_proposals(company: Company, job: Job) -> None:
@@ -233,7 +321,7 @@ def test_removing_member_withdraws_their_proposals(company: Company, job: Job) -
 def test_updating_member_withdraws_proposals_only_on_team_or_role_change(
     company: Company, job: Job, change: str
 ) -> None:
-    team = job.team
+    team = cast(User, job.created_by).membership.team
     other_team = TeamFactory(company=company)
     requester = cast(User, job.created_by)
     membership = CompanyMembership.objects.get(user=requester)

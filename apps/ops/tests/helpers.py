@@ -12,7 +12,7 @@ ITEM_KEYS = {
     "id",
     "title",
     "company",
-    "team_name",
+    "team_names",
     "status",
     "posted_at",
     "published_at",

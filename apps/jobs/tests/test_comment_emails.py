@@ -12,12 +12,13 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.companies.members import update_member
 from apps.companies.models import CompanyMembership, CompanyRole
 from apps.companies.tests.factories import CompanyMembershipFactory
 from apps.jobs.comments import add_comment
 from apps.jobs.models import Job, JobComment
 from apps.jobs.tests.conftest import TeamWorld
-from apps.jobs.tests.factories import JobAssignmentFactory
+from apps.jobs.tests.factories import JobAssignmentFactory, add_viewer, remove_viewer
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
@@ -61,6 +62,7 @@ def world(team_world: TeamWorld) -> World:
             user__full_name="",
         ),
     ).user
+    add_viewer(job, quiet)  # joined after the job was posted, then listed on it
     return World(
         team=team_world, job=job, a=a, b=b, removed=removed, outsider=outsider, quiet=quiet
     )
@@ -226,16 +228,22 @@ def test_no_mail_to_parent_author_who_lost_access(
             user__email="mover@orbit.vn",
         ),
     )
+    add_viewer(world.job, moved.user)
     from_moved = JobComment.objects.create(
         job=world.job, author=moved.user, from_recruiter=False, body="Heads up."
     )
-    CompanyMembership.objects.filter(pk=moved.pk).update(team=team.team_b)
+    update_member(moved, team=team.team_b)  # a move drops every viewer row
+    # Still in team A, but taken off the job's viewer list (spec 2026-12-05 §5.3).
+    from_unticked = JobComment.objects.create(
+        job=world.job, author=team.hm_a, from_recruiter=False, body="Noted."
+    )
+    remove_viewer(world.job, team.hm_a)
     from_inactive = JobComment.objects.create(
         job=world.job, author=world.b.user, from_recruiter=True, body="Salary?"
     )
     User.objects.filter(pk=world.b.user.pk).update(is_active=False)
 
-    for parent in (from_removed, from_moved, from_inactive):
+    for parent in (from_removed, from_moved, from_unticked, from_inactive):
         say(django_capture_on_commit_callbacks, world.job, team.admin, "Answer.", parent)
 
     assert mail.outbox == []

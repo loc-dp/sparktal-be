@@ -56,7 +56,7 @@ def test_team_deleted_after_validation_is_a_field_error(action: str) -> None:
     team = TeamFactory(company=company)
     member = CompanyMembershipFactory(company=company, role=CompanyRole.HIRING_MANAGER)
     serializer = JobSerializer(
-        data={"title": "Engineer", "team": str(team.pk)},
+        data={"title": "Engineer", "teams": [str(team.pk)]},
         context={"request": SimpleNamespace(user=admin.user)},
     )
     if action == "move_job":
@@ -64,7 +64,7 @@ def test_team_deleted_after_validation_is_a_field_error(action: str) -> None:
 
         serializer = JobSerializer(
             JobFactory(company=company),
-            data={"team": str(team.pk)},
+            data={"teams": [str(team.pk)]},
             partial=True,
             context={"request": SimpleNamespace(user=admin.user)},
         )
@@ -89,7 +89,7 @@ def test_team_deleted_after_validation_is_a_field_error(action: str) -> None:
 
     with pytest.raises(ValidationError) as exc:
         write()
-    assert "team" in exc.value.detail
+    assert ("teams" if action.endswith("job") else "team") in exc.value.detail
     assert Job.objects.count() == before
 
 
@@ -117,7 +117,7 @@ def test_writer_waits_for_competing_ops_lock_or_team_delete(action: str) -> None
                     update_member(stale, role=CompanyRole.HIRING_MANAGER, team=team)
                 elif action == "create_job":
                     serializer = JobSerializer(
-                        data={"title": "Engineer", "team": str(team.pk)},
+                        data={"title": "Engineer", "teams": [str(team.pk)]},
                         context={"request": SimpleNamespace(user=stale.user)},
                     )
                     assert serializer.is_valid(), serializer.errors

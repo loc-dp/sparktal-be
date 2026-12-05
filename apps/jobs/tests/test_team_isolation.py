@@ -24,11 +24,18 @@ from apps.chat.models import Channel, Message
 from apps.chat.tests.factories import MessageFactory
 from apps.core.testing.pdf import make_pdf
 from apps.exports.models import CvExport
-from apps.hiring.models import ApprovalRequest, CandidateNote, Interview, InterviewFormat
+from apps.hiring.models import (
+    ApprovalRequest,
+    CandidateNote,
+    Interview,
+    InterviewFormat,
+    Placement,
+)
+from apps.hiring.tests.factories import PlacementFactory
 from apps.jobs.access import can_view_job, jobs_visible_to
-from apps.jobs.models import Job, JobStatus
+from apps.jobs.models import ChangeKind, Job, JobChangeRequest, JobStatus
 from apps.jobs.tests.conftest import TeamWorld
-from apps.jobs.tests.factories import JobCommentFactory, JobFactory
+from apps.jobs.tests.factories import JobCommentFactory, JobFactory, add_viewer, remove_viewer
 
 pytestmark = pytest.mark.django_db
 
@@ -40,6 +47,12 @@ JOB_SURFACES = [
     ("get", "/api/v1/jobs/{job}"),
     ("patch", "/api/v1/jobs/{job}"),
     ("get", "/api/v1/jobs/{job}/overview"),
+    # deleting it and its lifecycle. A plain viewer gets through the lookup and is then refused
+    # the action by role (403), which is all "reaches" asks: no 404 means the job was found.
+    ("delete", "/api/v1/jobs/{job}"),
+    ("post", "/api/v1/jobs/{job}/submit"),
+    ("post", "/api/v1/jobs/{job}/withdraw"),
+    ("post", "/api/v1/jobs/{job}/post"),
     # the job's Q&A thread
     ("get", "/api/v1/jobs/{job}/comments"),
     ("post", "/api/v1/jobs/{job}/comments"),
@@ -47,6 +60,14 @@ JOB_SURFACES = [
     ("post", "/api/v1/job-comments/{comment}/hide"),
     ("post", "/api/v1/jobs/{job}/close"),
     ("post", "/api/v1/jobs/{job}/reopen"),
+    # proposals on the job
+    ("get", "/api/v1/jobs/{job}/change-requests"),
+    ("post", "/api/v1/jobs/{job}/change-requests"),
+    # deciding one. Only its requester and admins see a proposal, so each test hands the
+    # fixture's to the member it calls as (`_proposal_is_from`): then the job alone decides.
+    ("post", "/api/v1/change-requests/{change}/approve"),
+    ("post", "/api/v1/change-requests/{change}/reject"),
+    ("post", "/api/v1/change-requests/{change}/withdraw"),
     # applicants, and the pipeline board (the same list, filtered by stage)
     ("get", "/api/v1/jobs/{job}/applications"),
     ("get", "/api/v1/jobs/{job}/applications?stage=new"),
@@ -72,6 +93,9 @@ JOB_SURFACES = [
     ("get", "/api/v1/applications/{application}/approvers"),
     ("post", "/api/v1/applications/{application}/approval-requests"),
     ("post", "/api/v1/approval-requests/{approval}/decision"),
+    # the hire's placement (its detail answers PATCH only), and reporting on it
+    ("patch", "/api/v1/placements/{placement}"),
+    ("post", "/api/v1/placements/{placement}/report"),
     # CV export
     ("post", "/api/v1/jobs/{job}/cv-exports"),
     ("get", "/api/v1/cv-exports/{export}"),
@@ -95,6 +119,7 @@ LISTS = [
     "/api/v1/company/talent-pool",
     "/api/v1/chat/channels",
     "/api/v1/approval-requests/waiting",
+    "/api/v1/company/placements",
     "/api/v1/company/members",
     "/api/v1/company/teams",
 ]
@@ -145,6 +170,15 @@ def team_a(team_world: TeamWorld) -> dict[str, str]:
     )
     channel = channel_of(application)
     comment = JobCommentFactory(job=world.job_a)
+    # hm_a's proposal; `_proposal_is_from` hands it to whoever a test calls as.
+    change = JobChangeRequest.objects.create(
+        job=world.job_a, requested_by=world.hm_a, kind=ChangeKind.CLOSE
+    )
+    # A second CV on the job, hired: application_a stays at "new" for the pipeline surfaces.
+    placement = cast(
+        Placement,
+        PlacementFactory(application=ApplicationFactory(job=world.job_a, stage=Stage.ONBOARDED)),
+    )
     attachment = cast(
         Message,
         MessageFactory(
@@ -166,8 +200,17 @@ def team_a(team_world: TeamWorld) -> dict[str, str]:
         "channel": str(channel.pk),
         "comment": str(comment.pk),
         "attachment": str(attachment.pk),
+        "placement": str(placement.pk),
+        "change": str(change.pk),
         "member": str(world.hm_a.membership.pk),
     }
+
+
+def _proposal_is_from(team_a: dict[str, str], user: User) -> User:
+    """Make `user` the requester of the fixture's proposal, so that a 404 on deciding it comes
+    from the job's rule, not from the proposal being someone else's. Returns `user`."""
+    JobChangeRequest.objects.filter(pk=team_a["change"]).update(requested_by=user)
+    return user
 
 
 @pytest.fixture
@@ -182,7 +225,9 @@ def application_b(team_world: TeamWorld) -> Application:
 def test_other_team_gets_404(
     method: str, url: str, team_world: TeamWorld, team_a: dict[str, str], client_for: ClientFor
 ) -> None:
-    response = call(client_for(team_world.hm_b), method, url.format(**team_a))
+    hm_b = _proposal_is_from(team_a, team_world.hm_b)
+
+    response = call(client_for(hm_b), method, url.format(**team_a))
 
     assert response.status_code == 404
 
@@ -207,6 +252,11 @@ def _seen_by(client: APIClient, markers: list[str]) -> dict[str, list[str]]:
         if found:
             leaks[url] = found
     return leaks
+
+
+def _team_job_counts(client: APIClient) -> dict[str, int]:
+    """`job_count` per team of `GET /company/teams`, by team name."""
+    return {row["name"]: row["job_count"] for row in client.get("/api/v1/company/teams").json()}
 
 
 def test_lists_exclude_other_team(
@@ -263,6 +313,7 @@ def test_lists_exclude_other_team(
         str(channel_of(application_b).pk),
     }
     assert hm_b.get("/api/v1/approval-requests/waiting").json() == []
+    assert _team_job_counts(hm_b) == {world.team_b.name: 1}
 
 
 def test_teamless_job_is_admin_only(team_world: TeamWorld, client_for: ClientFor) -> None:
@@ -290,14 +341,16 @@ def test_teamless_job_is_admin_only(team_world: TeamWorld, client_for: ClientFor
         assert client.get(f"/api/v1/jobs/{teamless.pk}/applications").status_code == 404
 
 
-def test_a_member_without_a_team_never_matches_a_teamless_job(team_world: TeamWorld) -> None:
-    """Locks the no-team guard: without it, `team_id=None` would match every teamless job.
+def test_a_member_on_no_list_never_matches_a_teamless_job(team_world: TeamWorld) -> None:
+    """A team-less job has no viewers, and teams decide nothing: a member listed nowhere (as a
+    member with no team always is) sees no job at all, team-less ones included.
 
     The database forbids an HM without a team, so the membership is changed in memory only.
     """
     world = team_world
     teamless = cast(Job, JobFactory(company=world.company, team=None, created_by=world.admin))
     hm = world.hm_a
+    remove_viewer(world.job_a, hm)
     hm.membership.team = None
     assert hm.membership.team_id is None
 
@@ -313,6 +366,7 @@ def test_soft_deleted_job_is_404_everywhere(
     Job.objects.filter(pk=team_world.job_a.pk).update(deleted_at=timezone.now())
 
     for member in (team_world.admin, team_world.ta_publish):
+        _proposal_is_from(team_a, member)
         response = call(client_for(member), method, url.format(**team_a))
         assert response.status_code == 404, member.email
 
@@ -449,3 +503,86 @@ def test_hm_sees_own_team_job_but_cannot_change_it(
     team_world.job_a.refresh_from_db()
     assert team_world.job_a.title == "Payments Backend Engineer"
     assert team_world.job_a.status == JobStatus.ACTIVE
+
+
+# --- Spec 2026-12-05 §5.3: inside a team, only the members the job lists see it.
+
+
+@pytest.fixture
+def unticked(team_world: TeamWorld, team_a: dict[str, str]) -> User:
+    """hm_a: still in team A, the job's team, but no longer on the job's viewer list."""
+    remove_viewer(team_world.job_a, team_world.hm_a)
+    return team_world.hm_a
+
+
+@pytest.mark.parametrize(("method", "url"), JOB_SURFACES)
+def test_unticked_member_is_404_on_every_surface(
+    method: str, url: str, team_a: dict[str, str], unticked: User, client_for: ClientFor
+) -> None:
+    response = call(client_for(unticked), method, url.format(**team_a))
+
+    assert response.status_code == 404
+
+
+def test_unticked_member_is_absent_from_every_list(
+    team_world: TeamWorld, team_a: dict[str, str], client_for: ClientFor
+) -> None:
+    world = team_world
+    hm = world.hm_a
+    MessageFactory(channel=channel_of(world.application_a), author=world.recruiter.user)
+    # team_a's request on application_a waits for hm_b; this one, on a second CV, for hm_a.
+    second = cast(Application, ApplicationFactory(job=world.job_a))
+    asked = ApprovalRequest.objects.create(
+        application=second, requested_by=world.ta_publish, approver=hm, stage=second.stage
+    )
+    markers = [
+        team_a["job"],
+        team_a["application"],
+        team_a["channel"],
+        str(second.pk),
+        str(asked.pk),
+        team_a["placement"],
+        world.job_a.title,
+        world.application_a.candidate.full_name,
+    ]
+    client = client_for(hm)
+    # The control: while listed, every list about the job shows it, and their team counts it.
+    assert _team_job_counts(client) == {world.team_a.name: 1}
+    assert set(_seen_by(client, markers)) == {
+        "/api/v1/jobs",
+        "/api/v1/company/home",
+        "/api/v1/company/talent-pool",
+        "/api/v1/chat/channels",
+        "/api/v1/approval-requests/waiting",
+        "/api/v1/company/placements",
+    }
+
+    remove_viewer(world.job_a, hm)
+
+    assert _seen_by(client, markers) == {}
+    # Team A's `job_count` no longer counts the job hm_a is off (job_a is still team A's).
+    assert _team_job_counts(client) == {world.team_a.name: 0}
+    assert client.get("/api/v1/jobs/counts").json() == dict.fromkeys(
+        ("draft", "submitted", "pending", "active", "closed"), 0
+    )
+    home = client.get("/api/v1/company/home").json()
+    assert home["jobs"]["active"] == 0
+    assert home["pipeline"]["new"] == 0
+
+
+@pytest.mark.parametrize(("method", "url"), JOB_SURFACES)
+def test_ticked_member_of_a_second_team_reaches_every_surface(
+    method: str,
+    url: str,
+    team_world: TeamWorld,
+    team_a: dict[str, str],
+    client_for: ClientFor,
+) -> None:
+    """hm_b is in team B; listing them on team A's job shares it with team B too."""
+    add_viewer(team_world.job_a, team_world.hm_b)
+    assert set(team_world.job_a.teams.all()) == {team_world.team_a, team_world.team_b}
+    hm_b = _proposal_is_from(team_a, team_world.hm_b)
+
+    response = call(client_for(hm_b), method, url.format(**team_a))
+
+    assert response.status_code != 404

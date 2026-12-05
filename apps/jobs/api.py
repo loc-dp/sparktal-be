@@ -101,6 +101,7 @@ from apps.jobs.serializers import (
     PublicJobSerializer,
 )
 from apps.jobs.tasks import parse_jd
+from apps.jobs.viewers import with_creator_membership_id
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 from apps.recruiters.models import RecruiterProfile
 
@@ -156,7 +157,7 @@ class JobListCreateView(ListCreateAPIView[Job]):
             pending = pending.filter(requested_by=user)
         counted = pending.order_by().values("job").annotate(total=Count("pk")).values("total")
         return annotate_job_metrics(
-            jobs_visible_to(user).select_related("company", "office", "team")
+            jobs_visible_to(user).select_related("company", "office").prefetch_related("teams")
         ).annotate(pending_changes=Coalesce(Subquery(counted), 0))
 
     def get_ordering(self) -> list[str]:
@@ -177,7 +178,8 @@ class JobDetailView(RetrieveUpdateDestroyAPIView[Job]):
     http_method_names = ("get", "patch", "delete", "head", "options")
 
     def get_queryset(self) -> QuerySet[Job]:
-        return jobs_visible_to(_user(self)).select_related("company", "office")
+        jobs = jobs_visible_to(_user(self)).select_related("company", "office")
+        return with_creator_membership_id(jobs).prefetch_related("teams")
 
     def get_object(self) -> Job:
         job = super().get_object()

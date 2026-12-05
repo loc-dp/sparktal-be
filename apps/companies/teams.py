@@ -1,6 +1,8 @@
+from collections.abc import Iterable
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from rest_framework.exceptions import ValidationError
 
 from apps.companies.access import lock_company
@@ -12,6 +14,7 @@ TEAM_ROLES = frozenset({CompanyRole.HIRING_MANAGER, CompanyRole.TALENT_ACQUISITI
 
 NAME_TAKEN = "A team with this name already exists."
 NAME_LENGTH = "Give the team a name of 1 to 60 characters."
+TEAM_HAS_JOBS = "This team still has jobs. Rename it instead."
 
 
 def _clean_name(company: Company, name: str, *, exclude: Team | None = None) -> str:
@@ -58,10 +61,17 @@ def delete_team(team: Team) -> None:
         return
     if CompanyMembership.objects.filter(team=locked).exists():
         raise MemberRuleError("Move everyone out of this team first.")
-    # Default manager on purpose: closed and soft-deleted jobs still point at the team.
-    if Job.objects.filter(team=locked).exists():
-        raise MemberRuleError("This team still has jobs. Rename it instead.")
+    if jobs_listing([locked]).exists():
+        raise MemberRuleError(TEAM_HAS_JOBS)
     locked.delete()
+
+
+def jobs_listing(teams: Iterable[Team] | QuerySet[Team]) -> QuerySet[Job]:
+    """Every job that lists one of `teams`, which keeps those teams from being deleted.
+
+    Default manager on purpose: closed and soft-deleted jobs still list the team, and a job
+    shared with it counts as much as one written in it."""
+    return Job.objects.filter(teams__in=teams).distinct()
 
 
 def resolve_team(

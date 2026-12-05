@@ -228,10 +228,11 @@ def require_manage_members(request: Request, company: Company) -> None:
 
 
 def team_queryset(company: Company, counted_jobs: QuerySet[Job]) -> QuerySet[Team]:
-    """Teams with their headcount and how many of `counted_jobs` are theirs."""
+    """Teams with their headcount and how many of `counted_jobs` list them (a job shared with
+    several teams counts once in each)."""
     return Team.objects.filter(company=company).annotate(
         member_count=Count("memberships", distinct=True),
-        job_count=Count("jobs", filter=Q(jobs__in=counted_jobs), distinct=True),
+        job_count=Count("shared_jobs", filter=Q(shared_jobs__in=counted_jobs), distinct=True),
     )
 
 

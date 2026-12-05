@@ -148,9 +148,9 @@ def reset() -> None:
     """Teammates the E2E suite invited (and failed to clean up) are not part of the demo."""
     User.objects.filter(email__startswith="e2e.", email__endswith="@velapay.vn").delete()
     # A team is PROTECTed while it has members: drop the seats (the seeder recreates them),
-    # then every team no job still sits in. Jobs-seeder leftovers are moved by the jobs seeder.
+    # then every team no job lists. Jobs-seeder leftovers are moved by the jobs seeder.
     CompanyMembership.objects.filter(company__name="Vela Pay").delete()
-    Team.objects.filter(company__name="Vela Pay", jobs__isnull=True).delete()
+    Team.objects.filter(company__name="Vela Pay", shared_jobs__isnull=True).delete()
     reset_e2e_companies()
 
 
@@ -158,8 +158,8 @@ def reset_e2e_companies() -> None:
     """Drop the companies the E2E suite opened, with everyone and everything in them.
 
     The recruiters resetter (order 30, so before this one) already deleted the
-    `@e2e.example.com` users; this also takes anyone else who sat in such a company. Seats and
-    jobs go before the company, because each of them PROTECTs its team.
+    `@e2e.example.com` users; this also takes anyone else who sat in such a company. Seats go
+    before the company, because each of them PROTECTs its team; jobs go with it too.
     """
     companies = Company.objects.filter(name__regex=E2E_COMPANY_NAME)
     people = list(

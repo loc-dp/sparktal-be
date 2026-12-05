@@ -7,9 +7,11 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
+from apps.companies.members import update_member
 from apps.companies.tests.factories import TeamFactory
 from apps.jobs.models import Job
 from apps.jobs.tests.conftest import team_world  # noqa: F401  (shared with the placement tests)
+from apps.jobs.tests.factories import join_job_team
 from apps.recruiters.models import RecruiterProfile
 
 
@@ -57,16 +59,16 @@ def admin_client(company_admin: User, client_for: Callable[[User], APIClient]) -
 
 
 def move_to_another_team(member: User) -> None:
-    """The member leaves the job's team, and with it every job of that team."""
+    """The member leaves the job's team, and with it every job of that team: a team move drops
+    every viewer row (spec 2026-12-05 §5.3)."""
     membership = member.membership
-    membership.team = TeamFactory(company=membership.company)
-    membership.save(update_fields=["team"])
+    update_member(membership, team=TeamFactory(company=membership.company))
+    member.refresh_from_db()
 
 
 @pytest.fixture
 def team_hm(company_hm: User, job: Job) -> User:
-    """A Hiring Manager in the job's team, so they see the job and its candidates."""
-    membership = company_hm.membership
-    membership.team = job.team
-    membership.save(update_fields=["team"])
+    """A Hiring Manager in the job's team and on its viewer list, so they see the job and its
+    candidates."""
+    join_job_team(company_hm, job)
     return company_hm

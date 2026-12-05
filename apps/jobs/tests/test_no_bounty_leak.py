@@ -237,7 +237,7 @@ def test_new_job_has_no_bounty(team_world: TeamWorld, client_for: ClientFor) -> 
         "/api/v1/jobs",
         {
             "title": "Risk Analyst",
-            "team": str(team_world.team_a.pk),
+            "teams": [str(team_world.team_a.pk)],
             "bounty_type": "fixed",
             "bounty_pct": 25,
             "bounty_amount": 90_000_000,

@@ -7,7 +7,7 @@ from factory.django import DjangoModelFactory
 
 from apps.accounts.models import User, UserKind
 from apps.accounts.tests.factories import UserFactory
-from apps.companies.models import Team
+from apps.companies.models import CompanyMembership, CompanyRole, Team
 from apps.companies.tests.factories import CompanyFactory, OfficeFactory
 from apps.core.testing.pdf import make_pdf
 from apps.jobs.models import (
@@ -18,6 +18,7 @@ from apps.jobs.models import (
     JobAssignment,
     JobComment,
     JobStatus,
+    JobViewer,
     PayBasis,
     WorkModel,
 )
@@ -29,14 +30,29 @@ def team_of(user: User | None) -> Team | None:
     return membership.team if membership is not None else None
 
 
+def _share_with_team(job: Job, team: Team) -> None:
+    """`team` becomes the job's only team, and every current non-admin member of it a viewer:
+    what a job created through the API with the team's people left ticked looks like."""
+    job.teams.set([team])
+    members = CompanyMembership.objects.filter(team=team).exclude(role=CompanyRole.ADMIN)
+    JobViewer.objects.bulk_create(
+        [JobViewer(job=job, membership=membership) for membership in members],
+        ignore_conflicts=True,
+    )
+
+
 class JobFactory(DjangoModelFactory[Job]):
+    """A job in one team, shared with every member of that team, like a job made through the
+    API with nobody unticked. `team=` picks the team; left out (or None) it is the creator's,
+    and a job with no creator, or an admin's, has none. `team__share=False` writes no team and
+    no viewer, for a test that has migrated back before those tables exist."""
+
     class Meta:
         model = Job
+        skip_postgeneration_save = True
 
     company = factory.SubFactory(CompanyFactory)
     created_by = None
-    # Like the API: a job lands in its creator's team; with no creator it has no team.
-    team = factory.LazyAttribute(lambda job: team_of(job.created_by))
     title = factory.Sequence(lambda n: f"Senior Engineer {n}")
     function = "engineering"
     why_we_need_you = "The payments team needs a fourth backend engineer to keep up with volume."
@@ -60,12 +76,38 @@ class JobFactory(DjangoModelFactory[Job]):
         lambda job: job.company.offices.first() or OfficeFactory(company=job.company)
     )
 
+    @factory.post_generation
+    def team(self, create: bool, extracted: Team | None, share: bool = True) -> None:
+        team = extracted or team_of(self.created_by)
+        if create and share and team is not None:
+            _share_with_team(self, team)
+
 
 def join_job_team(member: User, job: Job) -> None:
-    """Move `member` into the team that owns `job`, so they see it."""
+    """Move `member` into the job's team (the first by name, if it has several) and list them
+    on it, so they see it."""
     membership = member.membership
-    membership.team = job.team
+    membership.team = job.teams.order_by("name").first()
     membership.save(update_fields=["team"])
+    add_viewer(job, member)
+
+
+def add_viewer(job: Job, user: User) -> JobViewer:
+    """List company member `user` on `job`; their team becomes one of the job's teams, since a
+    viewer always sits in one of them. Never an admin: an admin sees every job by role."""
+    membership = user.membership
+    assert membership.role != CompanyRole.ADMIN, (
+        f"{user.email} is an admin: a JobViewer is never an admin's, admins see every job by role."
+    )
+    if membership.team_id is not None:
+        job.teams.add(membership.team_id)
+    viewer, _ = JobViewer.objects.get_or_create(job=job, membership=membership)
+    return viewer
+
+
+def remove_viewer(job: Job, user: User) -> None:
+    """Take `user` off `job`'s viewers; the job's teams stay as they are."""
+    JobViewer.objects.filter(job=job, membership__user=user).delete()
 
 
 class JobAssignmentFactory(DjangoModelFactory[JobAssignment]):

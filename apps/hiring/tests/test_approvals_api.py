@@ -9,6 +9,7 @@ from apps.companies.models import CompanyRole
 from apps.companies.tests.factories import CompanyMembershipFactory
 from apps.hiring.models import ApprovalRequest, ApprovalStatus
 from apps.hiring.tests.conftest import at_stage, move_to_another_team
+from apps.jobs.tests.factories import remove_viewer
 
 pytestmark = pytest.mark.django_db
 
@@ -171,6 +172,32 @@ def test_a_request_to_someone_who_lost_access_stops_blocking(
     body = detail(ta_client, application)
     assert body["pending_approval"] is None
     assert "request_approval" in body["actions"]
+    assert ask(ta_client, application, company_admin).status_code == 201
+    assert ApprovalRequest.objects.get(pk=stuck).status == ApprovalStatus.CANCELLED
+
+
+def test_pending_approval_of_an_unticked_approver_is_stale(
+    ta_client: Any,
+    client_for: Any,
+    application: Any,
+    company_admin: Any,
+    team_hm: Any,
+) -> None:
+    """Spec 2026-12-05 §5.3: taken off the job's viewer list while still in its team, the
+    approver no longer sees the job, so their request stops blocking and they cannot decide."""
+    stuck = ask(ta_client, application, team_hm).json()["pending_approval"]["id"]
+    assert len(client_for(team_hm).get(WAITING).json()) == 1
+
+    remove_viewer(application.job, team_hm)
+
+    assert team_hm.membership.team in application.job.teams.all()
+    body = detail(ta_client, application)
+    assert body["pending_approval"] is None
+    assert "request_approval" in body["actions"]
+    assert client_for(team_hm).get(WAITING).json() == []
+    assert decide(client_for(team_hm), stuck, True).status_code == 404
+    rows = ta_client.get(f"/api/v1/applications/{application.pk}/approvers").json()
+    assert str(team_hm.pk) not in {row["id"] for row in rows}
     assert ask(ta_client, application, company_admin).status_code == 201
     assert ApprovalRequest.objects.get(pk=stuck).status == ApprovalStatus.CANCELLED
 

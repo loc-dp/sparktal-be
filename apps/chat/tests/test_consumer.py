@@ -140,6 +140,50 @@ async def test_event_reaches_job_viewers_and_the_recruiter_only() -> None:
         await socket.disconnect()
 
 
+def build_thread_with_teammates() -> dict[str, object]:
+    """The candidate thread, plus two hiring managers in the TA's team: one the job lists, one
+    it does not (spec 2026-12-05 §5.3)."""
+    from apps.companies.tests.factories import CompanyMembershipFactory
+    from apps.jobs.tests.factories import add_viewer
+
+    world = build_candidate_thread()
+    ta_membership = world["ta"].membership
+    job = world["thread"].job
+
+    def teammate() -> object:
+        return CompanyMembershipFactory(
+            company=ta_membership.company, role="hiring_manager", team=ta_membership.team
+        ).user
+
+    ticked, unticked = teammate(), teammate()
+    add_viewer(job, ticked)
+    return {**world, "ticked": ticked, "unticked": unticked}
+
+
+async def test_event_skips_a_teammate_the_job_does_not_list() -> None:
+    world = await database_sync_to_async(build_thread_with_teammates)()
+    ta, thread = world["ta"], world["thread"]
+    sockets = {name: await connect_as(world[name]) for name in ("ticked", "unticked")}
+    for socket in sockets.values():
+        assert (await socket.connect())[0] is True
+
+    def post() -> int:
+        client = APIClient()
+        client.force_login(ta)
+        return client.post(
+            f"/api/v1/chat/channels/{thread.id}/messages",
+            {"body": "Can he start in May?"},
+            format="multipart",
+        ).status_code
+
+    assert await database_sync_to_async(post)() == 201
+    event = await sockets["ticked"].receive_json_from(timeout=3)
+    assert event["channel_id"] == str(thread.id)
+    assert await sockets["unticked"].receive_nothing(timeout=0.5) is True
+    for socket in sockets.values():
+        await socket.disconnect()
+
+
 async def test_a_message_in_a_general_channel_reaches_nobody() -> None:
     """An old general thread has no audience, so even a broadcast of one of its messages (no
     endpoint writes there any more) sends no socket event, to the company side or the headhunter

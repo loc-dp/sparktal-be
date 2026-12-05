@@ -1,9 +1,16 @@
-"""`team_world`: one company split into two teams, shared by the team and permission tests."""
+"""`team_world`: one company split into two teams, shared by the team and permission tests.
+`migrator`: takes the jobs app back before one of its migrations, for the migration tests."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
+from importlib import import_module
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+from django.apps import apps as django_apps
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
@@ -106,3 +113,42 @@ def team_world(db: None) -> TeamWorld:
         application_a=application_a,
         recruiter=application_a.recruiter,
     )
+
+
+class Migrator:
+    """Runs a jobs migration the way `migrate` does, around a test's "before" data.
+
+    `before(name, build)` migrates the jobs app back to just before migration `name` (every
+    other app stays at its latest), calls `build(apps)` with the historical models of that
+    state, and migrates everything forward again however `build` ends. Models a migration
+    does not change can still be built with the live factories inside `build`. It assumes no
+    other app depends on a later jobs migration: such an app would hold jobs at its leaf.
+
+    `run(name, function)` calls one data step of migration `name` against the live models,
+    as the older migration tests here do.
+    """
+
+    def before[T](self, name: str, build: Callable[[Any], T]) -> T:
+        executor = MigrationExecutor(connection)
+        parents = executor.loader.graph.node_map[("jobs", name)].parents
+        [(_, target)] = [parent.key for parent in parents if parent.key[0] == "jobs"]
+        state = [
+            (app, target if app == "jobs" else leaf)
+            for app, leaf in executor.loader.graph.leaf_nodes()
+        ]
+        executor.migrate(state)
+        try:
+            executor.loader.build_graph()
+            return build(executor.loader.project_state(state).apps)
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def run(self, name: str, function: str) -> None:
+        step = getattr(import_module(f"apps.jobs.migrations.{name}"), function)
+        step(django_apps, SimpleNamespace(connection=connection))
+
+
+@pytest.fixture
+def migrator(transactional_db: None) -> Migrator:
+    return Migrator()

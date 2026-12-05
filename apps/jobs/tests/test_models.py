@@ -13,6 +13,7 @@ from apps.jobs.models import (
     JobChangeRequest,
     JobComment,
     JobStatus,
+    JobViewer,
     PayBasis,
     WorkModel,
 )
@@ -115,3 +116,19 @@ def test_deleting_the_author_keeps_the_comment(comment: JobComment) -> None:
     comment.refresh_from_db()
     assert comment.author is None
     assert comment.from_recruiter is True
+
+
+def test_a_member_is_listed_once_per_job(job: Job, company_ta: User) -> None:
+    JobViewer.objects.get_or_create(job=job, membership=company_ta.membership)
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        JobViewer.objects.create(job=job, membership=company_ta.membership)
+
+
+def test_deleting_a_membership_deletes_its_viewer_rows(job: Job, company_ta: User) -> None:
+    JobViewer.objects.get_or_create(job=job, membership=company_ta.membership)
+
+    company_ta.membership.delete()
+
+    assert not JobViewer.objects.filter(job=job).exists()
+    assert Job.objects.filter(pk=job.pk).exists()

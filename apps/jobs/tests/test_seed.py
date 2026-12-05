@@ -15,6 +15,7 @@ from apps.jobs.models import (
     JobAssignment,
     JobChangeRequest,
     JobStatus,
+    JobViewer,
 )
 from apps.recruiters.models import RecruiterProfile
 
@@ -118,8 +119,7 @@ def test_seed_has_two_growth_jobs_by_thu() -> None:
         job = Job.objects.get(title=title)
         assert job.created_by is not None
         assert job.created_by.email == "thu.vo@velapay.vn"
-        assert job.team is not None
-        assert job.team.name == "Growth"
+        assert [team.name for team in job.teams.all()] == ["Growth"]
         assert job.status == JobStatus.ACTIVE
         assert has_bounty(job)
         assert job.deleted_at is None
@@ -206,7 +206,7 @@ def test_seed_company_drafts_have_no_bounty_either() -> None:
 
 
 def _business_rows() -> dict[str, int]:
-    models_ = (Job, JobAssignment, JobChangeRequest, Channel)
+    models_ = (Job, JobAssignment, JobChangeRequest, Channel, JobViewer)
     return {model.__name__: model.objects.count() for model in models_}
 
 
@@ -219,6 +219,51 @@ def test_seed_run_twice_adds_no_rows() -> None:
     assert _business_rows() == first
     # 9 held + 1 removed assignment, one chat channel each.
     assert first["JobAssignment"] == 10
+    # Six Payments jobs with its two members, less the one left out of Product Designer, and
+    # four Growth jobs with its three (the invited member too).
+    assert first["JobViewer"] == 6 * 2 - 1 + 4 * 3
+
+
+LEFT_OUT_JOB = "Product Designer"
+LEFT_OUT = "khoa.nguyen@velapay.vn"
+
+
+def test_seeded_jobs_are_shared_with_their_whole_team_but_one_member() -> None:
+    """Each job is in its author's team and lists every member of it, except that one Payments
+    member is not ticked on one posted Payments job (the demo of "not ticked")."""
+    from apps.companies.models import CompanyMembership
+
+    call_command("seed_demo", "--force")
+
+    jobs = Job.objects.filter(company__name="Vela Pay").select_related("created_by__membership")
+    assert jobs.count() == 10
+    for job in jobs:
+        assert job.created_by is not None
+        team = job.created_by.membership.team
+        assert team is not None
+        assert list(job.teams.all()) == [team], job.title
+        members = set(CompanyMembership.objects.filter(team=team).values_list("pk", flat=True))
+        if job.title == LEFT_OUT_JOB:
+            members -= {CompanyMembership.objects.get(user__email=LEFT_OUT).pk}
+        assert set(job.viewers.values_list("membership_id", flat=True)) == members, job.title
+
+
+def test_the_left_out_member_does_not_see_that_job_and_sees_the_rest() -> None:
+    from apps.accounts.models import User
+    from apps.jobs.access import can_view_job, jobs_visible_to
+
+    call_command("seed_demo", "--force")
+
+    khoa = User.objects.get(email=LEFT_OUT)
+    assert khoa.membership.team is not None
+    assert khoa.membership.team.name == "Payments"
+    left_out = Job.objects.get(title=LEFT_OUT_JOB)
+    assert left_out.status == JobStatus.ACTIVE
+    assert [team.name for team in left_out.teams.all()] == ["Payments"]
+    assert left_out.applications.exists()
+    assert not can_view_job(khoa, left_out)
+    payments = Job.objects.filter(teams__name="Payments").exclude(title=LEFT_OUT_JOB)
+    assert set(jobs_visible_to(khoa)) == set(payments.exclude(status__in=("draft", "submitted")))
 
 
 def test_seed_jobs_carry_the_date_the_company_posted_them() -> None:

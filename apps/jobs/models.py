@@ -154,9 +154,9 @@ class Job(models.Model):
 
     skills = ArrayField(models.CharField(max_length=40), default=list, blank=True)
     status = models.CharField(max_length=16, choices=JobStatus.choices, default=JobStatus.DRAFT)
-    team = models.ForeignKey(
-        Team, on_delete=models.PROTECT, null=True, blank=True, related_name="jobs"
-    )
+    # Spec 2026-12-05 §5.3: the teams the job is shared with; who in them may see it is
+    # `viewers`. Written through `apps.jobs.viewers.set_job_audience`.
+    teams = models.ManyToManyField(Team, blank=True, related_name="shared_jobs")
     deleted_at = models.DateTimeField(null=True, blank=True)
     note_for_recruiters = models.TextField(blank=True)
     share_token = models.CharField(
@@ -188,6 +188,25 @@ class Job(models.Model):
         if self.work_model == WorkModel.REMOTE:
             return "Remote (Vietnam)"
         return self.office.label if self.office else "—"
+
+
+class JobViewer(models.Model):
+    """One company member who may see one job (spec 2026-12-05 §5.3)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="viewers")
+    membership = models.ForeignKey(
+        "companies.CompanyMembership", on_delete=models.CASCADE, related_name="job_views"
+    )
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("job", "membership"), name="job_viewer_unique"),
+        )
+
+    def __str__(self) -> str:
+        return f"{self.membership.user.email} · {self.job.title}"
 
 
 class ChangeKind(models.TextChoices):

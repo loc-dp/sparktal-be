@@ -4,7 +4,7 @@ from typing import Any
 from django.utils import timezone
 
 from apps.accounts.models import User, UserKind
-from apps.companies.models import Company, Team
+from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
 from apps.companies.seed import TEAMS
 from apps.core.seed import DEMO_EMAILS, SeedContext, register_resetter, register_seeder
 from apps.jobs.functions import guess_function
@@ -17,6 +17,7 @@ from apps.jobs.models import (
     JobChangeRequest,
     JobComment,
     JobStatus,
+    JobViewer,
     Language,
     PayBasis,
     RoleType,
@@ -259,6 +260,11 @@ GROWTH_JOBS: list[dict[str, Any]] = [
 ]
 GROWTH_PROPOSAL = {"title": "Senior Growth Marketing Manager", "salary_max": 55_000_000}
 
+# Every seeded job lists every member of its team, except here: on one posted Payments job one
+# Payments member is not ticked, so the demo (and the e2e spec "the seeded left-out member")
+# can show a teammate who does not see a job of their own team.
+LEFT_OUT = ("Product Designer", "khoa.nguyen@velapay.vn")
+
 BENEFITS = "13th-month salary\nPremium health insurance\nLearning budget 20.000.000 ₫"
 BRIEF_TEXT_FIELDS = (
     "reporting_line",
@@ -267,6 +273,23 @@ BRIEF_TEXT_FIELDS = (
     "probation_expectations",
     "allowances",
 )
+
+
+def share_with_team(job: Job, team: Team) -> None:
+    """`team` is the job's only team and its members are its viewers, except `LEFT_OUT`.
+
+    Written straight, not through `set_job_audience`: a run puts back whatever a UI session
+    changed, on drafts too, and no proposal is withdrawn (they are rebuilt below).
+    """
+    job.teams.set([team])
+    members = CompanyMembership.objects.filter(team=team).exclude(role=CompanyRole.ADMIN)
+    if job.title == LEFT_OUT[0]:
+        members = members.exclude(user__email=LEFT_OUT[1])
+    wanted = list(members.values_list("pk", flat=True))
+    job.viewers.exclude(membership_id__in=wanted).delete()
+    JobViewer.objects.bulk_create(
+        [JobViewer(job=job, membership_id=pk) for pk in wanted], ignore_conflicts=True
+    )
 
 
 def brief_defaults(spec: dict[str, Any], created: Any) -> dict[str, Any]:
@@ -313,7 +336,6 @@ def seed(ctx: SeedContext) -> None:
             title=spec["title"],
             defaults={
                 "created_by": author,
-                "team": team,
                 "deleted_at": None,
                 "function": guess_function(spec["title"], spec["skills"]),
                 "why_we_need_you": spec["why"],
@@ -346,6 +368,7 @@ def seed(ctx: SeedContext) -> None:
             },
         )
         Job.objects.filter(pk=job.pk).update(created_at=created)
+        share_with_team(job, team)
         jobs[job.title] = job
 
     # Proposals are rebuilt from scratch so a second run (or a UI session) leaves one.
@@ -360,7 +383,8 @@ def seed(ctx: SeedContext) -> None:
 
     # Teams an earlier seed run left behind (the old catch-all team): hand over their jobs, then drop them.
     stale = Team.objects.filter(company=company).exclude(name__in=TEAMS)
-    Job.objects.filter(team__in=stale).update(team=teams["Payments"])
+    for job in Job.objects.filter(teams__in=stale).distinct():
+        share_with_team(job, teams["Payments"])
     stale.filter(memberships__isnull=True).delete()
 
     ctx.refs["jobs"] = jobs

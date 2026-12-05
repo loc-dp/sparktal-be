@@ -2,7 +2,8 @@
 
 Like `lifecycle`, every function locks its row, checks visibility (404) and then the permission
 (403) on the locked row. Validating a proposal never saves and never runs a lifecycle
-transition: `intent`, `team`, `status` and the bounty never reach the serializer.
+transition: `intent`, the job's teams and viewers, `status` and the bounty never reach the
+serializer.
 """
 
 from collections.abc import Mapping
@@ -38,7 +39,7 @@ JOB_CHANGED = "This job has changed since the proposal. Reject it instead."
 
 # Not proposable: the bounty is Sparktal's, the rest is set by the system or by an admin.
 _NEVER_PROPOSED = frozenset(
-    {"intent", "team", "status", "bounty_type", "bounty_pct", "bounty_amount"}
+    {"intent", "teams", "viewers", "status", "bounty_type", "bounty_pct", "bounty_amount"}
 )
 
 

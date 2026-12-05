@@ -1,8 +1,10 @@
-"""Who may see a job and what they may do to it (spec §4).
+"""Who may see a job and what they may do to it (spec §4; who sees it: spec 2026-12-05 §5.3).
 
 `jobs_visible_to` / `can_view_job` are the one scoping rule for a job and everything that
 hangs off it: applications, candidate detail, pipeline, talent pool, chat, exports,
-approvals, the company home and the counts.
+approvals, the company home and the counts. `members_who_can_view` is the same rule over the
+company's people. No other code decides visibility from a job's teams, a member's team or the
+viewer rows.
 """
 
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ from apps.jobs.models import (
     Job,
     JobAssignment,
     JobStatus,
+    JobViewer,
 )
 
 if TYPE_CHECKING:
@@ -41,38 +44,60 @@ def has_live_applications(job: Job) -> bool:
 
 
 def jobs_visible_to(user: User | None) -> QuerySet[Job]:
-    """An admin sees every team's jobs; anyone else only their own team's.
+    """The view rule (spec 2026-12-05 §5.3), for every job at once.
 
-    Nobody sees a deleted job. An unsent draft is its creator's alone, and a job waiting for
-    the admin is also hidden from the creator's teammates.
+    Nobody sees a deleted job. A company admin sees every job of the company except another
+    person's draft. The creator sees their own job in every status, whatever team they are in
+    now. Any other member sees a job only when it lists them as a viewer and it has left the
+    author's hands (not a draft, not waiting for the admin). Teams decide nothing here.
     """
     membership = membership_of(user)
     if user is None or membership is None:
         return Job.objects.none()
     jobs = Job.objects.filter(company_id=membership.company_id, deleted_at__isnull=True)
+    own = Q(created_by_id=user.pk)
     if membership.role == CompanyRole.ADMIN:
-        private: tuple[str, ...] = (JobStatus.DRAFT,)
-    elif membership.team_id is None:
-        return Job.objects.none()
-    else:
-        jobs = jobs.filter(team_id=membership.team_id)
-        private = PRIVATE_STATUSES
-    return jobs.filter(~Q(status__in=private) | Q(created_by_id=user.pk))
+        return jobs.filter(own | ~Q(status=JobStatus.DRAFT))
+    listed = Exists(JobViewer.objects.filter(job=OuterRef("pk"), membership_id=membership.pk))
+    return jobs.filter(own | (listed & ~Q(status__in=PRIVATE_STATUSES)))
 
 
 def can_view_job(user: User | None, job: Job) -> bool:
-    """`jobs_visible_to` for one row, without a query."""
+    """`jobs_visible_to` for one row: at most one query (the viewer row), none for an admin or
+    the creator."""
     membership = membership_of(user)
     if user is None or membership is None:
         return False
     if membership.company_id != job.company_id or job.deleted_at is not None:
         return False
-    own = job.created_by_id == user.pk
+    if job.created_by_id == user.pk:
+        return True
     if membership.role == CompanyRole.ADMIN:
-        return own or job.status != JobStatus.DRAFT
-    if membership.team_id is None or job.team_id != membership.team_id:
+        return job.status != JobStatus.DRAFT
+    if job.status in PRIVATE_STATUSES:
         return False
-    return own or job.status not in PRIVATE_STATUSES
+    return JobViewer.objects.filter(job_id=job.pk, membership_id=membership.pk).exists()
+
+
+def members_who_can_view(job: Job) -> list[User]:
+    """Every active company user who passes `can_view_job(user, job)`, in a constant number of
+    queries, each with `membership` loaded. Ordered by full name.
+
+    For "who can see this job" over many people (chat audience, approvers, email recipients):
+    one query, never `can_view_job` per member.
+    """
+    if job.deleted_at is not None:
+        return []
+    who = Q(pk=job.created_by_id) if job.created_by_id is not None else Q(pk__in=[])
+    if job.status != JobStatus.DRAFT:
+        who |= Q(membership__role=CompanyRole.ADMIN)
+    if job.status not in PRIVATE_STATUSES:
+        who |= Q(Exists(JobViewer.objects.filter(job_id=job.pk, membership=OuterRef("membership"))))
+    return list(
+        User.objects.filter(who, membership__company_id=job.company_id, is_active=True)
+        .select_related("membership")
+        .order_by("full_name", "pk")
+    )
 
 
 def can_create_jobs(user: User | None) -> bool:
@@ -103,12 +128,17 @@ JobPermissions.NONE = JobPermissions(*[False] * 9)
 
 def job_permissions(user: User | None, job: Job) -> JobPermissions:
     """Spec §4. "Own" means the user created the job."""
-    if user is None or not can_view_job(user, job):
-        return JobPermissions.NONE
     membership = membership_of(user)
-    assert membership is not None, "can_view_job only passes members"
-    status = job.status
+    if user is None or membership is None:
+        return JobPermissions.NONE
     own = job.created_by_id == user.pk
+    if membership.role != CompanyRole.ADMIN and not own:
+        # Only an admin or the author may act; anyone else gets nothing, seen or not, so their
+        # viewer row is never looked up (a job list asks this of every row).
+        return JobPermissions.NONE
+    if not can_view_job(user, job):
+        return JobPermissions.NONE
+    status = job.status
 
     def deletable_once_closed() -> bool:
         return status == JobStatus.CLOSED and not has_live_applications(job)

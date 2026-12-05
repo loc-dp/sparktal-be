@@ -15,7 +15,7 @@ from rest_framework.relations import PKOnlyObject
 
 from apps.candidates.stages import STAGE_ORDER
 from apps.companies.access import company_of, lock_company, membership_of
-from apps.companies.models import Company, CompanyRole, Office, Team
+from apps.companies.models import Company, CompanyRole, Office
 from apps.core.documents import validate_document
 from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
 from apps.jobs.bounty import CommissionReadFields
@@ -31,7 +31,6 @@ from apps.jobs.lifecycle import (
 from apps.jobs.models import (
     PRIVATE_STATUSES,
     ChangeKind,
-    ChangeStatus,
     JdParse,
     Job,
     JobChangeRequest,
@@ -41,6 +40,12 @@ from apps.jobs.models import (
     WorkModel,
 )
 from apps.jobs.notifications import notify_ops_job_edited
+from apps.jobs.viewers import (
+    creator_membership_id,
+    set_job_audience,
+    team_names,
+    visible_viewer_ids,
+)
 
 MAX_SKILLS = 20
 
@@ -86,23 +91,6 @@ def clean_lines(value: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-PICK_TEAM_MESSAGE = "Pick the team this job belongs to."
-PRIVATE_JOB_TEAM_MESSAGE = "A draft stays with its author's team until it is posted."
-
-
-def _team_pick_missing(team: Team | None, company_id: Any) -> bool:
-    """An admin may leave a job team-less only in a company that has no teams (R11)."""
-    return team is None and Team.objects.filter(company_id=company_id).exists()
-
-
-def _private_to_a_member(job: Job) -> bool:
-    """A draft or sent job whose author is not an admin: it lives in the author's team."""
-    if job.status not in PRIVATE_STATUSES:
-        return False
-    author = membership_of(job.created_by)
-    return author is None or author.role != CompanyRole.ADMIN
-
-
 def _set_changed(job: Job, values: dict[str, Any]) -> list[str]:
     """Set `values` on `job`; the names of the fields whose value actually changes."""
     changed: list[str] = []
@@ -139,6 +127,48 @@ class JobIntent(models.TextChoices):
     POST = "post", "Post"
 
 
+class JobTeamRefSerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
+class JobTeamsField(serializers.ListField):
+    """The teams a job is shared with. Sent as their ids; read back as each team's id and name,
+    sorted by name (`JobTeamsFieldSchema` describes both)."""
+
+    child = serializers.UUIDField()
+
+    def get_attribute(self, instance: Job) -> Any:
+        return instance.teams.all()
+
+    def to_representation(self, data: Any) -> list[dict[str, str]]:
+        teams = sorted(data, key=lambda team: (team.name, str(team.pk)))
+        return [{"id": str(team.pk), "name": team.name} for team in teams]
+
+
+class JobTeamNamesField(serializers.ListField):
+    """The names of a job's teams, sorted; read the job with its `teams` prefetched."""
+
+    child = serializers.CharField()
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(read_only=True, **kwargs)
+
+    def get_attribute(self, instance: Job) -> list[str]:
+        return team_names(instance)
+
+
+class JobViewersField(serializers.ListField):
+    """The members (membership ids) listed on a job, as far as the reader may see them:
+    `visible_viewer_ids`."""
+
+    child = serializers.UUIDField()
+
+    def get_attribute(self, instance: Job) -> Any:
+        request = self.context.get("request")
+        return visible_viewer_ids(instance, getattr(request, "user", None))
+
+
 class JobSerializer(serializers.ModelSerializer[Job]):
     location_label = serializers.CharField(read_only=True)
     # Left out, the server picks it from the title and skills.
@@ -149,15 +179,19 @@ class JobSerializer(serializers.ModelSerializer[Job]):
     intent = serializers.ChoiceField(
         choices=JobIntent.choices, default=JobIntent.SAVE, write_only=True
     )
-    team = serializers.PrimaryKeyRelatedField(
-        queryset=Team.objects.all(), required=False, allow_null=True
-    )
+    # Both are written only by `create` / `update`, through `set_job_audience`.
+    teams = JobTeamsField(required=False)
+    viewers = JobViewersField(required=False)
+    # So the form can lock the creator's row: they are always listed.
+    creator_membership_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Job
         fields = (
             "id",
-            "team",
+            "teams",
+            "viewers",
+            "creator_membership_id",
             "intent",
             "title",
             "function",
@@ -195,6 +229,7 @@ class JobSerializer(serializers.ModelSerializer[Job]):
             "location_label",
             "can_edit",
             "permissions",
+            "creator_membership_id",
         )
         extra_kwargs = {  # noqa: RUF012
             field: {"error_messages": _blank_message(field)} for field in REQUIRED_MESSAGES
@@ -220,22 +255,13 @@ class JobSerializer(serializers.ModelSerializer[Job]):
     def get_permissions(self, job: Job) -> dict[str, bool]:
         return asdict(self._permissions(job))
 
-    def validate_team(self, team: Team | None) -> Team | None:
-        membership = membership_of(self.context["request"].user)
-        if membership is None or membership.role != CompanyRole.ADMIN:
-            return team  # Ignored for everyone else, so it cannot be an error for them.
-        if _team_pick_missing(team, membership.company_id):
-            raise serializers.ValidationError(PICK_TEAM_MESSAGE)
-        if team is None:
-            return team
-        company = company_of(self.context["request"].user)
-        if company is None or team.company_id != company.pk:
-            raise serializers.ValidationError("Select a team that belongs to your company.")
-        job = self.instance
-        if job is not None and team.pk != job.team_id and _private_to_a_member(job):
-            # R22: moved away, the author could no longer see their own draft.
-            raise serializers.ValidationError(PRIVATE_JOB_TEAM_MESSAGE)
-        return team
+    @extend_schema_field(serializers.UUIDField(allow_null=True))
+    def get_creator_membership_id(self, job: Job) -> str | None:
+        # The detail view works it out in its query (`with_creator_membership_id`).
+        seat = (
+            job.creator_seat_id if hasattr(job, "creator_seat_id") else creator_membership_id(job)
+        )
+        return None if seat is None else str(seat)
 
     def validate_office(self, office: Office | None) -> Office | None:
         if office is None:
@@ -312,28 +338,23 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         membership = membership_of(request.user)
         assert membership is not None, "CanAddJob already rejected non-members"
         intent = validated_data.pop("intent", JobIntent.SAVE)
-        team = validated_data.pop("team", None)
-        if membership.role == CompanyRole.ADMIN:
-            if _team_pick_missing(team, membership.company_id):
-                raise serializers.ValidationError({"team": [PICK_TEAM_MESSAGE]})
-        else:
-            team = membership.team
+        team_ids = validated_data.pop("teams", None)
+        viewer_ids = validated_data.pop("viewers", None)
+        if membership.role == CompanyRole.ADMIN and team_ids is None:
+            team_ids = []  # an admin's job is in the teams they pick: none picked is none
         validated_data.setdefault(
             "function", guess_function(validated_data["title"], validated_data.get("skills", []))
         )
         with transaction.atomic():
             lock_company(membership.company_id)
-            if (
-                team is not None
-                and not Team.objects.filter(pk=team.pk, company_id=membership.company_id).exists()
-            ):
-                raise serializers.ValidationError({"team": ["Pick a team from your company."]})
             job = Job.objects.create(
                 company_id=membership.company_id,
-                team=team,
                 created_by=request.user,
                 status=JobStatus.DRAFT,
                 **validated_data,
+            )
+            set_job_audience(
+                job, actor=request.user, team_ids=team_ids, viewer_ids=viewer_ids, created=True
             )
             return self._apply_intent(job, intent)
 
@@ -341,12 +362,6 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         actor = self.context["request"].user
         with transaction.atomic():
             lock_company(instance.company_id)
-            team = validated_data.get("team")
-            if (
-                team is not None
-                and not Team.objects.filter(pk=team.pk, company_id=instance.company_id).exists()
-            ):
-                raise serializers.ValidationError({"team": ["Pick a team from your company."]})
             # `instance` was read without a lock: a delete, close or post may have landed since.
             job = Job.objects.select_for_update().filter(pk=instance.pk).first()
             if job is None or not job_permissions(actor, job).edit:
@@ -359,9 +374,8 @@ class JobSerializer(serializers.ModelSerializer[Job]):
                 fresh.is_valid(raise_exception=True)
                 validated_data = dict(fresh.validated_data)
             intent = validated_data.pop("intent", JobIntent.SAVE)
-            membership = membership_of(actor)
-            if membership is None or membership.role != CompanyRole.ADMIN:
-                validated_data.pop("team", None)
+            team_ids = validated_data.pop("teams", None)
+            viewer_ids = validated_data.pop("viewers", None)
             # A function the company picked stays when the title changes; a guessed one follows.
             guessed = job.function == guess_function(job.title, job.skills)
             changed = _set_changed(job, validated_data)
@@ -369,11 +383,10 @@ class JobSerializer(serializers.ModelSerializer[Job]):
             if "function" not in validated_data and retitled and guessed:
                 changed += _set_changed(job, {"function": guess_function(job.title, job.skills)})
             job.save(update_fields=[*changed, "updated_at"])
-            if "team" in changed:
-                # R22: the requesters stay in the old team and can no longer see the job.
-                job.change_requests.filter(status=ChangeStatus.PENDING).update(
-                    status=ChangeStatus.WITHDRAWN
-                )
+            # Proposals of whoever this leaves unable to see the job are withdrawn there.
+            set_job_audience(
+                job, actor=actor, team_ids=team_ids, viewer_ids=viewer_ids, created=False
+            )
             if changed and job.status == JobStatus.ACTIVE:
                 # Spec §5: a live edit takes effect at once, and Sparktal hears what changed.
                 edited = list(changed)
@@ -436,7 +449,7 @@ class JobListItemSerializer(serializers.ModelSerializer[Job]):
     days_to_onboard = serializers.IntegerField(read_only=True, allow_null=True)
     current_stage = serializers.SerializerMethodField()
     location_label = serializers.CharField(read_only=True)
-    team_name = serializers.CharField(source="team.name", read_only=True, allow_null=True)
+    team_names = JobTeamNamesField()
     # Proposals the viewer may see on this job: an admin all, a requester their own, others 0.
     pending_changes = serializers.IntegerField(read_only=True)
 
@@ -447,7 +460,7 @@ class JobListItemSerializer(serializers.ModelSerializer[Job]):
             "title",
             "function",
             "status",
-            "team_name",
+            "team_names",
             "work_model",
             "location_label",
             "created_at",

@@ -17,7 +17,7 @@ from apps.jobs.bounty import (
 )
 from apps.jobs.distribution import NEEDS_RECRUITER
 from apps.jobs.models import GUARANTEE_DAYS_MAX, BountyType, Job, JobAssignment
-from apps.jobs.serializers import BRIEF_FIELDS
+from apps.jobs.serializers import BRIEF_FIELDS, JobTeamNamesField
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
 UNKNOWN_RECRUITER = "Unknown recruiter."
@@ -75,7 +75,7 @@ class OpsJobListItemSerializer(serializers.ModelSerializer[Job]):
     # The dashboard queue and `GET /ops/jobs` share this row. The assignment count comes from
     # `annotate_ops_jobs`, and the bounty may be empty: a job in the queue has none yet.
     company = OpsCompanyRefSerializer(read_only=True)
-    team_name = serializers.CharField(source="team.name", read_only=True, allow_null=True)
+    team_names = JobTeamNamesField()
     recruiters_working = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -84,7 +84,7 @@ class OpsJobListItemSerializer(serializers.ModelSerializer[Job]):
             "id",
             "title",
             "company",
-            "team_name",
+            "team_names",
             "status",
             "posted_at",
             "published_at",
@@ -170,7 +170,7 @@ class OpsJobDetailSerializer(serializers.ModelSerializer[Job]):
     # Read from `ops_job_detail_queryset` only. The JD and brief fields are the ones the
     # marketplace detail shows a recruiter (a test pins that), without the recruiter's own state.
     company = OpsCompanyRefSerializer(read_only=True)
-    team_name = serializers.CharField(source="team.name", read_only=True, allow_null=True)
+    team_names = JobTeamNamesField()
     location_label = serializers.CharField(read_only=True)
     recruiters_working = serializers.IntegerField(read_only=True)
     # The ones on the job first, oldest first, then the ones Sparktal took off.
@@ -183,7 +183,7 @@ class OpsJobDetailSerializer(serializers.ModelSerializer[Job]):
             "title",
             "function",
             "company",
-            "team_name",
+            "team_names",
             "status",
             "posted_at",
             "published_at",

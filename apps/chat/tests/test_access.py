@@ -1,4 +1,5 @@
-from typing import cast
+from collections.abc import Callable
+from typing import Any, cast
 
 import pytest
 from django.db import connection
@@ -18,10 +19,11 @@ from apps.chat.access import (
 )
 from apps.chat.models import Channel, ChannelRead, MessageKind
 from apps.chat.tests.factories import ChannelFactory, GeneralChannelFactory, MessageFactory
-from apps.companies.models import Company
+from apps.companies.models import Company, CompanyMembership, CompanyRole
+from apps.companies.tests.factories import CompanyMembershipFactory
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.conftest import TeamWorld, team_world  # noqa: F401  (team_world: the fixture)
-from apps.jobs.tests.factories import JobFactory
+from apps.jobs.tests.factories import JobFactory, add_viewer, remove_viewer
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
@@ -294,3 +296,43 @@ def test_listed_is_visible_with_at_least_one_user_message(
         )
         assert list(channels_listed_for(user)) == [talked]
     assert list(channels_listed_for(None)) == []
+
+
+# --- Spec 2026-12-05 §5.3: the audience is who the job lists, not the whole team.
+
+
+def test_audience_drops_an_unticked_member(team_world: TeamWorld) -> None:  # noqa: F811
+    world = team_world
+    thread = world.application_a.channel
+    assert world.hm_a in channel_audience(thread)
+
+    remove_viewer(world.job_a, world.hm_a)
+
+    audience = channel_audience(thread)
+    assert world.hm_a not in audience
+    assert set(audience) == {world.admin, world.ta_publish, world.ta_draft, world.recruiter.user}
+    assert not can_access_channel(world.hm_a, thread)
+    assert thread not in channels_visible_to(world.hm_a)
+
+
+def test_audience_query_count_is_constant(
+    team_world: TeamWorld,  # noqa: F811
+    django_assert_max_num_queries: Callable[..., Any],
+) -> None:
+    world = team_world
+
+    def audience_size() -> int:
+        thread = Channel.objects.get(pk=world.application_a.channel.pk)
+        with django_assert_max_num_queries(4):
+            return len(channel_audience(thread))
+
+    few = audience_size()
+    for _ in range(6):
+        member = cast(
+            CompanyMembership,
+            CompanyMembershipFactory(
+                company=world.company, role=CompanyRole.HIRING_MANAGER, team=world.team_b
+            ),
+        ).user
+        add_viewer(world.job_a, member)
+    assert audience_size() == few + 6

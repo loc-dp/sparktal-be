@@ -6,6 +6,7 @@ class JobsConfig(AppConfig):
     label = "jobs"
 
     def ready(self) -> None:
+        import apps.jobs.schema  # noqa: F401
         from apps.core.files import delete_files_with_rows
         from apps.jobs.models import JdParse
 

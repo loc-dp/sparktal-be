@@ -305,13 +305,17 @@ class WaitingApprovalsView(APIView):
 
     def get(self, request: Request) -> Response:
         user = acting_user(request)
+        # Only on jobs the approver still sees: one lost is stale (`workflow._approver_gone`).
         waiting = (
-            ApprovalRequest.objects.filter(approver=user, status=ApprovalStatus.PENDING)
+            ApprovalRequest.objects.filter(
+                approver=user,
+                status=ApprovalStatus.PENDING,
+                application__job__in=jobs_visible_to(user),
+            )
             .select_related("application__job", "application__candidate", "requested_by")
             .order_by("created_at")
         )
-        visible = [approval for approval in waiting if can_view_job(user, approval.application.job)]
-        return Response(WaitingApprovalSerializer(visible, many=True).data)
+        return Response(WaitingApprovalSerializer(waiting, many=True).data)
 
 
 @extend_schema_view(

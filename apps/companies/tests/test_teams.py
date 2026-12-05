@@ -63,6 +63,20 @@ def test_delete_team_blocked_while_it_has_any_job(company: Company) -> None:
     assert exc.value.detail == "This team still has jobs. Rename it instead."
 
 
+def test_team_with_a_shared_job_cannot_be_deleted(company: Company) -> None:
+    """A job of another team that was also shared with this one keeps it, closed and deleted
+    too: a job can be reopened or restored."""
+    home, shared = TeamFactory(company=company, name="Payments"), TeamFactory(company=company)
+    job = JobFactory(company=company, team=home, status=JobStatus.CLOSED, deleted_at=timezone.now())
+    job.teams.add(shared)
+
+    with pytest.raises(MemberRuleError) as exc:
+        delete_team(shared)
+
+    assert exc.value.detail == "This team still has jobs. Rename it instead."
+    assert set(job.teams.all()) == {home, shared}
+
+
 def test_delete_empty_team(company: Company) -> None:
     team = TeamFactory(company=company)
     delete_team(team)

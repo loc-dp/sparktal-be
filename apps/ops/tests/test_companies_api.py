@@ -747,7 +747,7 @@ def test_lock_keeps_the_seat_the_team_and_the_jobs(
     assert membership.role == CompanyRole.TALENT_ACQUISITION
     job.refresh_from_db()
     assert job.created_by_id == company_ta.pk
-    assert job.team_id == team_id
+    assert [team.pk for team in job.teams.all()] == [team_id]
     company_ta.refresh_from_db()
     assert company_ta.is_active is False
 

@@ -33,10 +33,14 @@ def annotate_ops_jobs(queryset: QuerySet[Job]) -> QuerySet[Job]:
     Never serialize a `Job` with it that did not come through here. Each number is a correlated
     subquery, not a join, so another count can be added without multiplying the rows.
     """
-    return queryset.select_related("company", "team").annotate(
-        recruiters_working=_count(
-            JobAssignment.objects.filter(job=OuterRef("pk"), left_at__isnull=True)
-        ),
+    return (
+        queryset.select_related("company")
+        .prefetch_related("teams")
+        .annotate(
+            recruiters_working=_count(
+                JobAssignment.objects.filter(job=OuterRef("pk"), left_at__isnull=True)
+            ),
+        )
     )
 
 

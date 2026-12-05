@@ -1,4 +1,5 @@
 from functools import partial
+from typing import Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
@@ -10,7 +11,8 @@ from apps.accounts.sessions import end_sessions
 from apps.chat.events import close_sockets
 from apps.companies.access import lock_company, membership_of
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
-from apps.jobs.models import PRIVATE_STATUSES, ChangeStatus, Job, JobChangeRequest
+from apps.jobs.models import PRIVATE_STATUSES, ChangeStatus, Job, JobChangeRequest, JobViewer
+from apps.jobs.viewers import move_private_draft
 
 EMAIL_TAKEN = "This email already belongs to a Sparktal account."
 ACCOUNT_LOCKED = "Sparktal has locked this account."
@@ -172,15 +174,32 @@ def update_member(
     membership.team = new_team
     membership.can_publish = new_can_publish
     membership.save(update_fields=["role", "team", "can_publish"])
-    if new_role != old_role or (new_team.pk if new_team else None) != old_team_id:
-        withdraw_pending_proposals(membership.user)
-
-    if new_team is not None and new_team.pk != old_team_id:
-        # Private drafts follow their author; posted jobs stay with the old team.
-        Job.objects.filter(
-            created_by=membership.user, company=membership.company, status__in=PRIVATE_STATUSES
-        ).update(team=new_team)
+    seat_changed(membership, old_role=old_role, old_team_id=old_team_id)
     return membership
+
+
+def seat_changed(membership: CompanyMembership, *, old_role: str, old_team_id: Any) -> None:
+    """What follows a saved change of `membership`'s team or role, whoever made it: a company
+    admin (`update_member`) or Sparktal staff in the Django admin. Needs no acting user.
+
+    A change of role or team withdraws the member's pending proposals. A move or a promotion to
+    admin ends every listing (spec 2026-12-05 §5.3): an admin sees by role, and nobody in the
+    new team has ticked them yet. On a move, the member's private drafts follow them, shared
+    with nobody else; posted jobs stay with the old team and its viewers. A save that changes
+    neither does nothing.
+    """
+    team_changed = membership.team_id != old_team_id
+    if membership.role != old_role or team_changed:
+        withdraw_pending_proposals(membership.user)
+    if team_changed or (membership.role == CompanyRole.ADMIN and old_role != CompanyRole.ADMIN):
+        JobViewer.objects.filter(membership=membership).delete()
+    new_team = membership.team
+    if new_team is not None and team_changed:
+        drafts = Job.objects.filter(
+            created_by=membership.user, company=membership.company, status__in=PRIVATE_STATUSES
+        )
+        for draft in drafts:
+            move_private_draft(draft, new_team, membership)
 
 
 def withdraw_pending_proposals(user: User) -> None:

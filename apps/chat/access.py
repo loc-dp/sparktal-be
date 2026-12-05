@@ -15,7 +15,7 @@ from django.db.models.functions import Coalesce
 
 from apps.accounts.models import User, UserKind
 from apps.chat.models import Channel, ChannelRead, Message, MessageKind
-from apps.jobs.access import can_view_job, jobs_visible_to
+from apps.jobs.access import can_view_job, jobs_visible_to, members_who_can_view
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -61,13 +61,11 @@ def can_post_to_channel(user: User | None, channel: Channel) -> bool:
 
 def channel_audience(channel: Channel) -> list[User]:
     """Who gets a socket event for a message in `channel`: everyone who may open it, so nobody
-    for a general channel."""
+    for a general channel. The company side is `members_who_can_view` (one query, active people
+    only); the headhunter side is the thread's own headhunter."""
     if channel.application_id is None:
         return []
-    members = User.objects.filter(membership__company_id=channel.job.company_id).select_related(
-        "membership"
-    )
-    audience = [member for member in members if can_view_job(member, channel.job)]
+    audience = members_who_can_view(channel.job)
     recruiter_user = channel.recruiter.user
     if recruiter_user.is_active and can_access_channel(recruiter_user, channel):
         audience.append(recruiter_user)

@@ -121,14 +121,14 @@ def test_seed_demo_builds_two_teams() -> None:
     thu = User.objects.get(email="thu.vo@velapay.vn")
     assert thu.full_name == "Võ Hoài Thu"
     assert thu.check_password("demo123")
-    payments = Job.objects.filter(company=company, team__name="Payments")
+    payments = Job.objects.filter(company=company, teams__name="Payments")
     assert payments.count() == 6
 
 
 def test_seed_demo_has_draft_submitted_and_proposal() -> None:
     call_command("seed_demo", "--force")
 
-    growth = Job.objects.filter(team__name="Growth")
+    growth = Job.objects.filter(teams__name="Growth")
     assert {j.title: j.status for j in growth} == {
         GROWTH_ACTIVE: JobStatus.ACTIVE,
         GROWTH_ANALYST: JobStatus.ACTIVE,
@@ -181,7 +181,7 @@ def test_growth_hiring_manager_cannot_see_payments_jobs() -> None:
     call_command("seed_demo", "--force")
 
     huy = User.objects.get(email="huy.phan@velapay.vn")
-    for job in Job.objects.filter(team__name="Payments"):
+    for job in Job.objects.filter(teams__name="Payments"):
         assert not can_view_job(huy, job)
     assert can_view_job(huy, Job.objects.get(title=GROWTH_ACTIVE))
 

@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from importlib import import_module
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.apps import apps as django_apps
@@ -12,8 +12,10 @@ from django.utils import timezone
 
 from apps.accounts.tests.factories import UserFactory
 from apps.chat.models import Channel
-from apps.companies.models import Company
-from apps.jobs.models import BountyType, Job, JobAssignment, JobComment, JobStatus
+from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
+from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory, TeamFactory
+from apps.jobs.models import BountyType, Job, JobAssignment, JobComment, JobStatus, JobViewer
+from apps.jobs.tests.conftest import Migrator, TeamWorld
 from apps.jobs.tests.factories import JobFactory
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.tests.factories import RecruiterProfileFactory
@@ -114,7 +116,7 @@ def test_pending_invites_become_assignments() -> None:
         JobInvite = old.get_model("jobs", "JobInvite")
         OldAssignment = old.get_model("jobs", "JobAssignment")
 
-        job = JobFactory(on_marketplace=False)
+        job = JobFactory(on_marketplace=False, team__share=False)
         waiting = RecruiterProfileFactory(nickname="Bluefin")
         unapproved = RecruiterProfileFactory(nickname="Atlas", status=RecruiterStatus.PENDING)
         declined = RecruiterProfileFactory(nickname="Fog Bank")
@@ -132,8 +134,8 @@ def test_pending_invites_become_assignments() -> None:
         )
         # An invite nobody could answer any more (the old `open_invites`: a live job only) stays
         # nothing: the job was deleted or closed before the conversion.
-        deleted_job = JobFactory(on_marketplace=False, deleted_at=timezone.now())
-        closed_job = JobFactory(on_marketplace=False, status=JobStatus.CLOSED)
+        deleted_job = JobFactory(on_marketplace=False, deleted_at=timezone.now(), team__share=False)
+        closed_job = JobFactory(on_marketplace=False, status=JobStatus.CLOSED, team__share=False)
         for dead in (deleted_job, closed_job):
             JobInvite.objects.create(job_id=dead.pk, recruiter_id=waiting.pk, status="pending")
     finally:
@@ -269,3 +271,161 @@ def test_answer_without_a_time_or_an_answerer_still_becomes_a_reply() -> None:
     assert reply.created_at == undated.created_at
     assert (reply.author, reply.from_recruiter) == (None, False)
     assert JobComment.objects.filter(job=job, parent__isnull=True).count() == 2
+
+
+VIEWERS = "0014_job_viewers"
+ONE_TEAM_DROPPED = "0015_drop_job_team"
+
+
+def _viewer_world(apps: Any) -> SimpleNamespace:
+    """Jobs in teams A and B, a team-less one, one in team D (which has no member), members of
+    A, B and of a team with no job, and an admin, all written before `JobViewer` and `Job.teams`
+    exist.
+
+    The admin has no team: `membership_team_matches_role` forbids an admin's seat a team, so
+    the "admin in a team" case cannot be stored. The data step skips admins all the same.
+    """
+    OldJob = apps.get_model("jobs", "Job")
+    company = CompanyFactory(name="Orbit Pay")
+    team_a, team_b, team_c, team_d = (TeamFactory(company=company, name=name) for name in "ABCD")
+
+    def member(role: str, team: Team | None) -> CompanyMembership:
+        return cast(
+            CompanyMembership, CompanyMembershipFactory(company=company, role=role, team=team)
+        )
+
+    members = [
+        member(CompanyRole.TALENT_ACQUISITION, team_a),
+        member(CompanyRole.HIRING_MANAGER, team_a),
+        member(CompanyRole.HIRING_MANAGER, team_b),
+        member(CompanyRole.TALENT_ACQUISITION, team_c),
+    ]
+    admin = member(CompanyRole.ADMIN, None)
+
+    def job(team: Team | None, status: str = JobStatus.ACTIVE, **fields: Any) -> Any:
+        return OldJob.objects.create(
+            company_id=company.pk,
+            team_id=team.pk if team else None,
+            title=f"Job {OldJob.objects.count()}",
+            status=status,
+            **fields,
+        )
+
+    jobs = [
+        job(team_a),
+        job(team_a, JobStatus.DRAFT, created_by_id=members[0].user_id),
+        job(team_b, JobStatus.PENDING),
+        job(None),
+        job(team_a, JobStatus.CLOSED, closed_at=timezone.now()),
+        job(team_b, deleted_at=timezone.now()),
+        job(team_d),
+    ]
+    return SimpleNamespace(
+        members=[member.pk for member in members],
+        admin=admin.pk,
+        jobs=[job.pk for job in jobs],
+        # The one team each job had: `Job.team` is gone once the database is migrated forward.
+        team_of={job.pk: job.team_id for job in jobs},
+        closed=jobs[4].pk,
+        deleted=jobs[5].pk,
+        lonely=jobs[6].pk,
+        team_d=team_d.pk,
+    )
+
+
+def _check_copied(world: SimpleNamespace, job_ids: list[Any]) -> None:
+    """Each job lists the one team it had and exactly the members seated in it."""
+    for job in Job.objects.filter(pk__in=job_ids):
+        team_id = world.team_of[job.pk]
+        assert [team.pk for team in job.teams.all()] == ([team_id] if team_id else [])
+        for member in CompanyMembership.objects.filter(pk__in=world.members):
+            listed = JobViewer.objects.filter(job=job, membership=member).exists()
+            assert listed == (team_id is not None and member.team_id == team_id)
+
+
+def test_every_teammate_becomes_a_viewer(migrator: Migrator) -> None:
+    world = migrator.before(VIEWERS, _viewer_world)
+
+    _check_copied(world, world.jobs)
+    assert not JobViewer.objects.filter(membership_id=world.admin).exists()
+    # Three jobs of team A (two members each), two of team B (one member), none for team C,
+    # one of team D (no member).
+    assert JobViewer.objects.filter(job_id__in=world.jobs).count() == 3 * 2 + 2 * 1
+
+
+def test_a_team_with_no_member_is_copied_without_a_viewer(migrator: Migrator) -> None:
+    """The job keeps its team, and nobody but admins and its creator sees it (ruling after
+    Task 1: a team of a job may have no viewer)."""
+    world = migrator.before(VIEWERS, _viewer_world)
+
+    lonely = Job.objects.get(pk=world.lonely)
+    assert [team.pk for team in lonely.teams.all()] == [world.team_d]
+    assert not JobViewer.objects.filter(job=lonely).exists()
+
+
+def test_copy_keeps_closed_and_deleted_jobs(migrator: Migrator) -> None:
+    world = migrator.before(VIEWERS, _viewer_world)
+
+    _check_copied(world, [world.closed, world.deleted])
+    assert JobViewer.objects.filter(job_id=world.closed).count() == 2
+    assert JobViewer.objects.filter(job_id=world.deleted).count() == 1
+
+
+def _table_names() -> list[str]:
+    return connection.introspection.table_names()
+
+
+def test_reverse_clears_the_new_tables(migrator: Migrator, team_world: TeamWorld) -> None:
+    """Migrated back past 0014 (and so past 0015, which gives each job its first team back),
+    the new tables are gone and each job is in the one team it had."""
+    assert JobViewer.objects.exists()
+    w = team_world
+
+    def check(apps: Any) -> None:
+        OldJob = apps.get_model("jobs", "Job")
+        assert "jobs_jobviewer" not in _table_names()
+        assert "jobs_job_teams" not in _table_names()
+        assert OldJob.objects.get(pk=w.job_a.pk).team_id == w.team_a.pk
+        assert OldJob.objects.get(pk=w.job_b.pk).team_id == w.team_b.pk
+
+    migrator.before(VIEWERS, check)
+
+    # Forward again, 0014 copied the teams back from the column.
+    assert [team.pk for team in Job.objects.get(pk=w.job_a.pk).teams.all()] == [w.team_a.pk]
+    assert _viewers_of(w.job_a) == {w.ta_publish.pk, w.ta_draft.pk, w.hm_a.pk}
+
+
+def _viewers_of(job: Job) -> set[Any]:
+    return set(JobViewer.objects.filter(job=job).values_list("membership__user", flat=True))
+
+
+def _job_columns() -> set[str]:
+    with connection.cursor() as cursor:
+        description = connection.introspection.get_table_description(cursor, "jobs_job")
+    return {column.name for column in description}
+
+
+def test_team_column_is_gone_and_reverse_restores_the_first_team(migrator: Migrator) -> None:
+    """Back before 0015, a job's one team is the first of its teams by name; a job with none
+    has none."""
+    assert "team_id" not in _job_columns()
+    company = CompanyFactory()
+    alpha, beta, zeta = (
+        TeamFactory(company=company, name=name) for name in ("Alpha", "Beta", "Zeta")
+    )
+    shared = JobFactory(company=company)
+    shared.teams.set([zeta, beta, alpha])
+    single = JobFactory(company=company)
+    single.teams.set([zeta])
+    teamless = JobFactory(company=company)
+
+    def restored(apps: Any) -> dict[Any, Any]:
+        OldJob = apps.get_model("jobs", "Job")
+        return dict(OldJob.objects.values_list("pk", "team_id"))
+
+    team_of = migrator.before(ONE_TEAM_DROPPED, restored)
+
+    assert team_of == {shared.pk: alpha.pk, single.pk: zeta.pk, teamless.pk: None}
+    assert "team_id" not in _job_columns()
+    # The teams and viewers were never touched on the way.
+    assert list(Job.objects.get(pk=shared.pk).teams.order_by("name")) == [alpha, beta, zeta]

@@ -10,8 +10,8 @@ from apps.accounts.models import User
 from apps.candidates.models import Stage
 from apps.candidates.tests.factories import ApplicationFactory
 from apps.companies.models import Company
-from apps.jobs.models import Job, JobStatus
-from apps.jobs.tests.factories import JobFactory
+from apps.jobs.models import JobStatus
+from apps.jobs.tests.factories import JobFactory, add_viewer
 
 pytestmark = pytest.mark.django_db
 
@@ -147,7 +147,8 @@ def test_counts_endpoint(client_for: ClientFor, company_ta: User, jobs: dict[str
 def test_hiring_manager_sees_only_their_teams_jobs(
     client_for: ClientFor, company_hm: User, jobs: dict[str, Any]
 ) -> None:
-    Job.objects.filter(pk=jobs["analyst"].pk).update(team=company_hm.membership.team)
+    # The admin shared the analyst job with the HM's team and ticked them.
+    add_viewer(jobs["analyst"], company_hm)
 
     client = client_for(company_hm)
 

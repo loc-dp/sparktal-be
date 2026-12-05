@@ -19,12 +19,20 @@ from apps.jobs.models import (
     JobAssignment,
     JobChangeRequest,
     JobComment,
+    JobViewer,
+)
+from apps.jobs.viewers import (
+    FOREIGN_TEAMS_REMOVED,
+    STRAY_VIEWERS_REMOVED,
+    prune_stray_audience,
+    team_names,
 )
 
 BOUNTY_FIELDS = ("bounty_type", "bounty_pct", "bounty_amount")
 # All Django Admin edits on an existing job (spec decision 15: the bounty, as a fallback; ops
 # sees the JD read-only), and the guarantee days, which ops sets too. Everything else the company
-# wrote stays as the company left it.
+# wrote stays as the company left it, except who sees the job: its teams (a many-to-many, so
+# never one of the content fields made read-only below) and its viewer rows (the inline).
 EDITABLE_ON_CHANGE = (*BOUNTY_FIELDS, "on_marketplace", "guarantee_days")
 
 
@@ -61,13 +69,29 @@ class JobAdminForm(forms.ModelForm):  # type: ignore[type-arg]
         return cleaned
 
 
+class JobViewerInline(admin.TabularInline):  # type: ignore[type-arg]
+    """Who in the company sees the job (spec 2026-12-05 §5.3), edited row by row.
+
+    Staff are trusted here more than the company's job form (`set_job_audience`): nothing makes
+    each team keep someone listed. A team of another company, and a row that breaks the rule
+    every row keeps (its member is a non-admin in one of the job's teams), are removed on save,
+    with a warning: see `JobAdmin.save_related`.
+    """
+
+    model = JobViewer
+    extra = 0
+    autocomplete_fields = ("membership",)
+    readonly_fields = ("added_at",)
+
+
 @admin.register(Job)
 class JobAdmin(SimpleHistoryAdmin):  # type: ignore[misc]
     form = JobAdminForm
+    inlines = (JobViewerInline,)
     list_display = (
         "title",
         "company",
-        "team",
+        "team_list",
         "function",
         "status",
         "on_marketplace",
@@ -75,9 +99,10 @@ class JobAdmin(SimpleHistoryAdmin):  # type: ignore[misc]
         "published_at",
         "deleted_at",
     )
-    list_filter = ("status", "on_marketplace", "function", "company", "team", "deleted_at")
+    list_filter = ("status", "on_marketplace", "function", "company", "teams", "deleted_at")
     search_fields = ("title", "company__name")
-    autocomplete_fields = ("company", "team", "created_by", "office")
+    autocomplete_fields = ("company", "created_by", "office")
+    filter_horizontal = ("teams",)
     # Status and deletion change only through the actions below (spec §5).
     readonly_fields = (
         "share_token",
@@ -112,6 +137,30 @@ class JobAdmin(SimpleHistoryAdmin):  # type: ignore[misc]
             if field.editable and field.name not in (*EDITABLE_ON_CHANGE, *readonly)
         )
         return (*readonly, *content)
+
+    def save_related(self, request: HttpRequest, form: Any, formsets: Any, change: bool) -> None:
+        # The teams and the rows are saved by now, in the view's transaction.
+        super().save_related(request, form, formsets, change)
+        stray = prune_stray_audience(form.instance)
+        if stray.foreign_teams:
+            names = ", ".join(stray.foreign_teams)
+            self.message_user(
+                request, FOREIGN_TEAMS_REMOVED.format(names=names), level=messages.WARNING
+            )
+        if stray.viewer_rows:
+            self.message_user(
+                request,
+                STRAY_VIEWERS_REMOVED.format(count=stray.viewer_rows),
+                level=messages.WARNING,
+            )
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[Job]:
+        jobs: QuerySet[Job] = super().get_queryset(request)
+        return jobs.prefetch_related("teams")
+
+    @admin.display(description="Teams")
+    def team_list(self, job: Job) -> str:
+        return ", ".join(team_names(job))
 
     @admin.action(description="Restore deleted jobs", permissions=["change"])
     def restore_jobs(self, request: HttpRequest, queryset: QuerySet[Job]) -> None:

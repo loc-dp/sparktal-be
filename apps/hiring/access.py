@@ -6,7 +6,7 @@ from django.http import Http404
 
 from apps.accounts.models import User, UserKind
 from apps.candidates.models import Application
-from apps.jobs.access import can_view_job
+from apps.jobs.access import can_view_job, members_who_can_view
 from apps.recruiters.access import approved_recruiter
 
 DETAIL_HINTS = ("job", "job__company", "candidate", "recruiter", "duplicate_of__job")
@@ -41,10 +41,5 @@ def shared_application_or_404(user: User, pk: UUID) -> Application:
 
 
 def teammates_who_can_view(application: Application, *, excluding: User) -> list[User]:
-    members = (
-        User.objects.filter(membership__company_id=application.job.company_id, is_active=True)
-        .exclude(pk=excluding.pk)
-        .select_related("membership")
-        .order_by("full_name")
-    )
-    return [member for member in members if can_view_job(member, application.job)]
+    """The active company people who see the application's job, but `excluding`; one query."""
+    return [member for member in members_who_can_view(application.job) if member.pk != excluding.pk]

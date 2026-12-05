@@ -5190,10 +5190,20 @@ components:
           type: string
           format: uuid
           readOnly: true
-        team:
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobTeamRef'
+        viewers:
+          type: array
+          items:
+            type: string
+            format: uuid
+        creator_membership_id:
           type: string
           format: uuid
           nullable: true
+          readOnly: true
         title:
           type: string
           maxLength: 120
@@ -5317,6 +5327,7 @@ components:
       - can_edit
       - closed_at
       - created_at
+      - creator_membership_id
       - guarantee_days
       - id
       - location_label
@@ -5324,7 +5335,9 @@ components:
       - published_at
       - share_token
       - status
+      - teams
       - title
+      - viewers
     JobComment:
       type: object
       description: |-
@@ -5462,10 +5475,11 @@ components:
           $ref: '#/components/schemas/FunctionEnum'
         status:
           $ref: '#/components/schemas/JobStatusEnum'
-        team_name:
-          type: string
+        team_names:
+          type: array
+          items:
+            type: string
           readOnly: true
-          nullable: true
         work_model:
           $ref: '#/components/schemas/WorkModelEnum'
         location_label:
@@ -5513,7 +5527,7 @@ components:
       - new_count
       - pending_changes
       - share_token
-      - team_name
+      - team_names
       - title
     JobOverview:
       type: object
@@ -5578,10 +5592,16 @@ components:
     JobRequest:
       type: object
       properties:
-        team:
-          type: string
-          format: uuid
-          nullable: true
+        teams:
+          type: array
+          items:
+            type: string
+            format: uuid
+        viewers:
+          type: array
+          items:
+            type: string
+            format: uuid
         intent:
           allOf:
           - $ref: '#/components/schemas/IntentEnum'
@@ -5690,6 +5710,19 @@ components:
         * `pending` - Waiting for Sparktal
         * `active` - Active
         * `closed` - Closed
+    JobTeamRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+      required:
+      - id
+      - name
     JoinResult:
       type: object
       properties:
@@ -6507,10 +6540,11 @@ components:
           allOf:
           - $ref: '#/components/schemas/OpsCompanyRef'
           readOnly: true
-        team_name:
-          type: string
+        team_names:
+          type: array
+          items:
+            type: string
           readOnly: true
-          nullable: true
         status:
           allOf:
           - $ref: '#/components/schemas/JobStatusEnum'
@@ -6691,7 +6725,7 @@ components:
       - skills
       - status
       - target_start_date
-      - team_name
+      - team_names
       - title
       - why_we_need_you
       - work_model
@@ -6711,10 +6745,11 @@ components:
           allOf:
           - $ref: '#/components/schemas/OpsCompanyRef'
           readOnly: true
-        team_name:
-          type: string
+        team_names:
+          type: array
+          items:
+            type: string
           readOnly: true
-          nullable: true
         status:
           allOf:
           - $ref: '#/components/schemas/JobStatusEnum'
@@ -6762,7 +6797,7 @@ components:
       - published_at
       - recruiters_working
       - status
-      - team_name
+      - team_names
       - title
     OpsMarkPaidRequest:
       type: object
@@ -7470,10 +7505,16 @@ components:
     PatchedJobRequest:
       type: object
       properties:
-        team:
-          type: string
-          format: uuid
-          nullable: true
+        teams:
+          type: array
+          items:
+            type: string
+            format: uuid
+        viewers:
+          type: array
+          items:
+            type: string
+            format: uuid
         intent:
           allOf:
           - $ref: '#/components/schemas/IntentEnum'

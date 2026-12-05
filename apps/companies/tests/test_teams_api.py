@@ -83,6 +83,29 @@ def test_job_count_counts_only_jobs_the_viewer_can_see(
     assert rows[0]["job_count"] == 2
 
 
+def test_team_job_count_counts_shared_jobs_once(
+    company_admin: User, company_ta: User, client_for: ClientFor, company: Company
+) -> None:
+    """A job shared with two teams counts once in each, however many members either has."""
+    from apps.companies.models import CompanyRole
+    from apps.companies.tests.factories import CompanyMembershipFactory
+    from apps.jobs.tests.factories import JobFactory
+
+    home = cast(Team, company_ta.membership.team)
+    other = cast(Team, TeamFactory(company=company, name="Zeta"))
+    CompanyMembershipFactory.create_batch(
+        2, company=company, role=CompanyRole.HIRING_MANAGER, team=other
+    )
+    shared = JobFactory(company=company, created_by=company_ta)
+    shared.teams.add(other)
+    JobFactory(company=company, created_by=company_ta)
+
+    rows = {row["name"]: row for row in client_for(company_admin).get(URL).json()}
+
+    assert (rows[home.name]["job_count"], rows["Zeta"]["job_count"]) == (2, 1)
+    assert (rows[home.name]["member_count"], rows["Zeta"]["member_count"]) == (1, 2)
+
+
 def test_hm_lists_only_own_team(
     company_hm: User, company_ta: User, company_admin: User, client_for: ClientFor
 ) -> None:

@@ -39,7 +39,7 @@ DETAIL_KEYS = {
     "title",
     "function",
     "company",
-    "team_name",
+    "team_names",
     "status",
     "posted_at",
     "published_at",
@@ -286,7 +286,7 @@ def test_queue_row_counts_working_recruiters(staff_client: APIClient) -> None:
     body = staff_client.get(JOBS, {"status": "active"}).json()
     item = next(row for row in body["results"] if row["id"] == str(job.pk))
 
-    assert item["team_name"] == "Payments"
+    assert item["team_names"] == ["Payments"]
     assert item["company"] == {"id": str(company.pk), "name": company.name}
     assert item["on_marketplace"] is False
     assert item["bounty_type"] == "pct"
@@ -302,8 +302,8 @@ def test_queue_queries_do_not_grow_with_the_page(
         job = queued_job(company, posted_ago_days=age + 1, team=TeamFactory(company=company))
         JobAssignmentFactory(job=job)
 
-    # Session, user, the count and the page; none of them per job.
-    with django_assert_max_num_queries(4):
+    # Session, user, the count, the page and the page's teams; none of them per job.
+    with django_assert_max_num_queries(5):
         assert len(staff_client.get(JOBS).json()["results"]) == 12
 
 
@@ -365,7 +365,7 @@ def test_detail_shows_the_job(staff_client: APIClient) -> None:
     assert set(body) == DETAIL_KEYS
     assert body["title"] == "Payments Lead"
     assert body["company"] == {"id": str(company.pk), "name": "Vela Pay"}
-    assert body["team_name"] == "Payments"
+    assert body["team_names"] == ["Payments"]
     assert body["status"] == "active"
     assert body["on_marketplace"] is True
     assert body["bounty_pct"] == 18
@@ -393,7 +393,7 @@ def test_detail_of_a_job_in_the_queue_has_no_bounty_yet(staff_client: APIClient)
     assert body["status"] == "pending"
     assert body["posted_at"] is not None
     assert body["published_at"] is None
-    assert body["team_name"] is None
+    assert body["team_names"] == []
     assert body["bounty_type"] is None
     assert body["bounty_pct"] is None
     assert body["bounty_amount"] is None
@@ -427,8 +427,9 @@ def test_detail_queries_do_not_grow_with_the_recruiters(
     for _ in range(8):
         JobAssignmentFactory(job=job)
 
-    # Session, user, the job, and its assignments with their recruiters; none per recruiter.
-    with django_assert_max_num_queries(4):
+    # Session, user, the job, its teams, and its assignments with their recruiters; none per
+    # recruiter.
+    with django_assert_max_num_queries(5):
         body = staff_client.get(detail_url(job)).json()
     assert len(body["assignments"]) == 8
 

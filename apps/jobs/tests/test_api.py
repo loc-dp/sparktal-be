@@ -165,15 +165,16 @@ def test_a_new_job_belongs_to_its_creators_team(
     response = client_for(company_ta).post(URL, payload(company), format="json")
 
     job = Job.objects.get(id=response.json()["id"])
-    assert job.team == company_ta.membership.team
-    assert can_view_job(company_ta, job)
-
     team = company_ta.membership.team
     assert team is not None
+    assert list(job.teams.all()) == [team]
+    assert response.json()["teams"] == [{"id": str(team.pk), "name": team.name}]
+    assert can_view_job(company_ta, job)
+
     by_admin = client_for(company_admin).post(
-        URL, payload(company, team=str(team.pk), intent="save"), format="json"
+        URL, payload(company, teams=[str(team.pk)], intent="save"), format="json"
     )
-    assert Job.objects.get(id=by_admin.json()["id"]).team == team
+    assert list(Job.objects.get(id=by_admin.json()["id"]).teams.all()) == [team]
 
 
 def test_hiring_manager_cannot_create(

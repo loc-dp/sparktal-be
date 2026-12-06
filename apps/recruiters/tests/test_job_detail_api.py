@@ -89,7 +89,7 @@ def test_assigned_recruiter_reads_job_with_commission(
     assert body["roles"] == assigned_live_job.roles
     assert body["note_for_recruiters"] == "No candidates from MoMo, please."
     assert body["company"]["name"] == assigned_live_job.company.name
-    assert set(body["company"]) == {"id", "name", "industry"}
+    assert set(body["company"]) == {"id", "name", "industry", "logo"}
     assert body["assigned"] is True
     assert body["joined_at"] is not None
     assert body["submitted_count"] == 1

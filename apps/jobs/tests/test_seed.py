@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from datetime import time
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from django.core.management import call_command
 from apps.chat.models import Channel
 from apps.jobs.access import jobs_open_to
 from apps.jobs.bounty import has_bounty
+from apps.jobs.lifecycle import missing_for_posting
 from apps.jobs.models import (
     BountyType,
     Job,
@@ -222,6 +224,17 @@ def test_seed_run_twice_adds_no_rows() -> None:
     # Six Payments jobs with its two members, less the one left out of Product Designer, and
     # four Growth jobs with its three (the invited member too).
     assert first["JobViewer"] == 6 * 2 - 1 + 4 * 3
+
+
+def test_every_seeded_fixed_type_job_has_its_working_hours() -> None:
+    call_command("seed_demo", "--force")
+
+    jobs = Job.objects.filter(company__name="Vela Pay").exclude(working_hours__in=("", "other"))
+    assert jobs.exists()
+    for job in jobs:
+        assert (job.work_start, job.work_end) == (time(8, 30), time(17, 30)), job.title
+        assert job.working_hours_note == ""
+        assert "work_start" not in missing_for_posting(job), job.title
 
 
 LEFT_OUT_JOB = "Product Designer"

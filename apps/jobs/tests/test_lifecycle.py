@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable
+from datetime import time
 from typing import Any, cast
 
 import pytest
@@ -38,6 +39,8 @@ def _complete(world: TeamWorld, **fields: Any) -> Job:
         "published_at": None,
         "role_type": "new_position",
         "working_hours": "40h_mon_fri",
+        "work_start": time(8, 30),
+        "work_end": time(17, 30),
         "languages": ["en"],
     }
     return cast(Job, JobFactory(**{**values, **fields}))

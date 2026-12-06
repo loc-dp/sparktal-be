@@ -19,7 +19,7 @@ from apps.ops.api import (
     OpsPlacementListView,
     OpsPlacementMarkPaidView,
     OpsRecruiterApproveView,
-    OpsRecruiterListView,
+    OpsRecruiterListCreateView,
     OpsRecruiterRejectView,
     OpsTeamDetailView,
     OpsTeamListCreateView,
@@ -58,7 +58,7 @@ urlpatterns = [
     ),
     path(f"{MEMBER}/lock", OpsMemberLockView.as_view(), name="ops-company-member-lock"),
     path(f"{MEMBER}/unlock", OpsMemberUnlockView.as_view(), name="ops-company-member-unlock"),
-    path("ops/recruiters", OpsRecruiterListView.as_view(), name="ops-recruiters"),
+    path("ops/recruiters", OpsRecruiterListCreateView.as_view(), name="ops-recruiters"),
     path(
         "ops/recruiters/<uuid:id>/approve",
         OpsRecruiterApproveView.as_view(),

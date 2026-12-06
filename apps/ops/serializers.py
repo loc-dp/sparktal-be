@@ -4,6 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from django.utils import timezone
+from phonenumber_field.serializerfields import PhoneNumberField
 from rest_framework import serializers
 
 from apps.companies.models import Company
@@ -132,6 +133,17 @@ class OpsRecruiterSerializer(serializers.ModelSerializer[RecruiterProfile]):
             "active_jobs",
         )
         read_only_fields = fields
+
+
+class OpsRecruiterCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Open a headhunter account and email them an invite."""
+
+    # `provision_recruiter` judges the rest: a used email or nickname is a 400 keyed by field.
+    email = serializers.EmailField(max_length=254)
+    full_name = serializers.CharField(max_length=120)
+    nickname = serializers.CharField(max_length=60)
+    # Checked like the admin form checks it: a number the model's phone field accepts, or blank.
+    phone = PhoneNumberField(required=False, allow_blank=True, default="")
 
 
 class OpsRecruiterRejectSerializer(serializers.Serializer[dict[str, Any]]):

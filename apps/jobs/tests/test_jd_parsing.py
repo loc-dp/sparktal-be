@@ -41,6 +41,9 @@ def parsed(**overrides: Any) -> ParsedJd:
             "allowances": [],
             "salary_negotiable": None,
             "working_hours": None,
+            "work_start": None,
+            "work_end": None,
+            "working_hours_note": None,
             **overrides,
         }
     )
@@ -162,6 +165,20 @@ def test_a_stated_weekly_total_decides_the_working_hours() -> None:
 
     assert "A stated weekly total decides" in prompt
     assert "'48 giờ/tuần' is 48h_mon_sat" in prompt
+
+
+def test_parser_schema_accepts_times_and_note() -> None:
+    other = parsed(working_hours="other", working_hours_note="Ca xoay 3 ca")
+    fixed = parsed(working_hours="40h_mon_fri", work_start="08:30", work_end="17:30")
+
+    assert (other.working_hours, other.working_hours_note) == ("other", "Ca xoay 3 ca")
+    assert (fixed.work_start, fixed.work_end) == ("08:30", "17:30")
+    schema = ParsedJd.model_json_schema()["properties"]
+    assert {"work_start", "work_end", "working_hours_note"} <= schema.keys()
+    prompt = instructions()
+    assert "- work_start, work_end:" in prompt
+    assert "- working_hours_note:" in prompt
+    assert "'other'" in prompt
 
 
 def test_allowances_are_never_also_benefits() -> None:

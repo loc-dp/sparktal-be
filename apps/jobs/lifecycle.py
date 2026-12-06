@@ -6,6 +6,7 @@ the job row, then checks `job_permissions` on the locked row: a job the actor ca
 """
 
 from collections.abc import Callable, Mapping
+from datetime import time
 from typing import Any
 
 from django.db import transaction
@@ -26,6 +27,7 @@ from apps.jobs.models import (
     ChangeStatus,
     Job,
     JobStatus,
+    WorkingHours,
     WorkModel,
 )
 from apps.jobs.notifications import notify_admins_job_submitted, notify_ops_job_queued
@@ -43,6 +45,7 @@ BRIEF_REQUIRED_MESSAGES = {
     "languages": "Select at least one language",
 }
 OFFICE_REQUIRED_MESSAGE = "Select an office for this job"
+WORK_TIMES_REQUIRED_MESSAGE = "Enter the working hours (from and to)."
 DELETE_BLOCKED_MESSAGE = "Close the job and finish or archive every candidate before deleting it."
 
 
@@ -54,6 +57,16 @@ class JobRuleError(APIException):
 
 def _blank(value: Any) -> bool:
     return not (value.strip() if isinstance(value, str) else value)
+
+
+def missing_work_times(
+    work_type: str, start: time | None, end: time | None
+) -> dict[str, list[str]]:
+    """A fixed type of working hours needs its start and end time (spec 2026-12-06 §3); Other
+    and a blank type need none. Named on `work_start`, or on `work_end` when only it is missing."""
+    if work_type in ("", WorkingHours.OTHER) or (start is not None and end is not None):
+        return {}
+    return {"work_start" if start is None else "work_end": [WORK_TIMES_REQUIRED_MESSAGE]}
 
 
 def missing_fields(values: Mapping[str, Any], *, brief: bool = True) -> dict[str, list[str]]:
@@ -71,7 +84,10 @@ def missing_for_posting(job: Job) -> dict[str, list[str]]:
         for field in (*REQUIRED_MESSAGES, *BRIEF_REQUIRED_MESSAGES, "work_model")
     }
     values["office"] = job.office_id
-    return missing_fields(values)
+    return {
+        **missing_fields(values),
+        **missing_work_times(job.working_hours, job.work_start, job.work_end),
+    }
 
 
 def locked_job(

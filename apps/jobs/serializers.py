@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -25,6 +25,7 @@ from apps.jobs.lifecycle import (
     BRIEF_REQUIRED_MESSAGES,
     REQUIRED_MESSAGES,
     missing_fields,
+    missing_work_times,
     post_job,
     submit_job,
 )
@@ -38,6 +39,8 @@ from apps.jobs.models import (
     JobFunction,
     JobStatus,
     WorkModel,
+    check_working_hours,
+    normalise_working_hours,
 )
 from apps.jobs.notifications import notify_ops_job_edited
 from apps.jobs.viewers import (
@@ -57,9 +60,11 @@ LINE_FIELDS = (
     "allowances",
     "core_competencies",
 )
+# What a save sends to change the working hours (spec 2026-12-06 §3).
+WORKING_HOURS_FIELDS = ("working_hours", "work_start", "work_end", "working_hours_note")
 # The SPARKTAL JOB BRIEF answers beyond the posting itself, in the brief's order.
 BRIEF_FIELDS = (
-    "working_hours",
+    *WORKING_HOURS_FIELDS,
     "reporting_line",
     "role_type",
     "has_internal_candidate",
@@ -75,7 +80,7 @@ BRIEF_FIELDS = (
 )
 # What candidates may see of the brief: nothing about the company's search or rivals.
 PUBLIC_BRIEF_FIELDS = (
-    "working_hours",
+    *WORKING_HOURS_FIELDS,
     "languages",
     "core_competencies",
     "interview_rounds_count",
@@ -238,6 +243,12 @@ class JobSerializer(serializers.ModelSerializer[Job]):
     def validate_languages(self, languages: list[str]) -> list[str]:
         return list(dict.fromkeys(languages))
 
+    def validate_work_start(self, value: time | None) -> time | None:
+        return None if value is None else value.replace(second=0, microsecond=0)
+
+    def validate_work_end(self, value: time | None) -> time | None:
+        return None if value is None else value.replace(second=0, microsecond=0)
+
     def _permissions(self, job: Job) -> JobPermissions:
         request = self.context.get("request")
         if request is None:
@@ -294,13 +305,31 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         for field in LINE_FIELDS:
             if field in attrs:
                 attrs[field] = clean_lines(attrs[field])
-        # A draft only needs a title; sending, posting and any job already past that need it all.
-        full = attrs.get("intent", JobIntent.SAVE) != JobIntent.SAVE or (
-            instance is not None and instance.status not in PRIVATE_STATUSES
-        )
         if "title" in attrs and not str(attrs["title"]).strip():
             raise serializers.ValidationError({"title": [REQUIRED_MESSAGES["title"]]})
-        if full:
+        hours_sent = any(field in attrs for field in WORKING_HOURS_FIELDS)
+        if hours_sent:
+            # What does not apply to the chosen type is cleared before it is checked, so a
+            # switch of type is not refused for what was left in the hidden inputs.
+            work_type = current("working_hours") or ""
+            start, end, note = normalise_working_hours(
+                work_type,
+                current("work_start"),
+                current("work_end"),
+                current("working_hours_note") or "",
+            )
+            attrs.update(work_start=start, work_end=end, working_hours_note=note)
+            hours_errors = check_working_hours(work_type, start, end, note)
+            if hours_errors:
+                raise serializers.ValidationError(
+                    {field: [message] for field, message in hours_errors.items()}
+                )
+        intent = attrs.get("intent", JobIntent.SAVE)
+        errors: dict[str, list[str]] = {}
+        # A draft only needs a title; sending, posting and any job already past that need it all.
+        if intent != JobIntent.SAVE or (
+            instance is not None and instance.status not in PRIVATE_STATUSES
+        ):
             every_answer = instance is None or instance.status in PRIVATE_STATUSES
             values = {
                 field: current(field) for field in (*REQUIRED_MESSAGES, *BRIEF_REQUIRED_MESSAGES)
@@ -318,8 +347,18 @@ class JobSerializer(serializers.ModelSerializer[Job]):
                 for field, message in BRIEF_REQUIRED_MESSAGES.items():
                     if field in attrs and not attrs[field]:
                         errors[field] = [message]
-            if errors:
-                raise serializers.ValidationError(errors)
+        # A fixed type's times: to send or post the job, and on a save past the draft that
+        # changes the working hours. Jobs posted before the times keep saving without them.
+        if intent != JobIntent.SAVE or (
+            hours_sent and instance is not None and instance.status != JobStatus.DRAFT
+        ):
+            errors.update(
+                missing_work_times(
+                    current("working_hours") or "", current("work_start"), current("work_end")
+                )
+            )
+        if errors:
+            raise serializers.ValidationError(errors)
 
         salary_min: Decimal | None = current("salary_min")
         salary_max: Decimal | None = current("salary_max")

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import time, timedelta
 from typing import Any
 
 from django.utils import timezone
@@ -293,11 +293,17 @@ def share_with_team(job: Job, team: Team) -> None:
 
 
 def brief_defaults(spec: dict[str, Any], created: Any) -> dict[str, Any]:
-    """Every brief answer, blank where the demo job gives none; the hire is due 60 days on."""
+    """Every brief answer, blank where the demo job gives none; the hire is due 60 days on.
+    A fixed type of working hours is 08:30 - 17:30, the office day the demo company keeps."""
     brief = spec.get("brief", {})
+    working_hours = brief.get("working_hours", "")
+    fixed = working_hours not in ("", WorkingHours.OTHER)
     return {
         **{field: brief.get(field, "") for field in BRIEF_TEXT_FIELDS},
-        "working_hours": brief.get("working_hours", ""),
+        "working_hours": working_hours,
+        "work_start": time(8, 30) if fixed else None,
+        "work_end": time(17, 30) if fixed else None,
+        "working_hours_note": "",
         "role_type": brief.get("role_type", ""),
         "search_duration": brief.get("search_duration", ""),
         "has_internal_candidate": brief.get("has_internal_candidate"),

@@ -107,6 +107,12 @@ def test_pending_invites_become_assignments() -> None:
     live app registry no longer has `JobInvite`; it is migrated forward again however the
     test ends.
     """
+    # The jobs are made with the live model, before the columns added since are dropped.
+    job = JobFactory(on_marketplace=False, team__share=False)
+    # An invite nobody could answer any more (the old `open_invites`: a live job only) stays
+    # nothing: the job was deleted or closed before the conversion.
+    deleted_job = JobFactory(on_marketplace=False, deleted_at=timezone.now(), team__share=False)
+    closed_job = JobFactory(on_marketplace=False, status=JobStatus.CLOSED, team__share=False)
     executor = MigrationExecutor(connection)
     before = _leaves(executor, jobs=BEFORE_ASSIGN[1], chat=BEFORE_THREADS)
     executor.migrate(before)
@@ -116,7 +122,6 @@ def test_pending_invites_become_assignments() -> None:
         JobInvite = old.get_model("jobs", "JobInvite")
         OldAssignment = old.get_model("jobs", "JobAssignment")
 
-        job = JobFactory(on_marketplace=False, team__share=False)
         waiting = RecruiterProfileFactory(nickname="Bluefin")
         unapproved = RecruiterProfileFactory(nickname="Atlas", status=RecruiterStatus.PENDING)
         declined = RecruiterProfileFactory(nickname="Fog Bank")
@@ -132,10 +137,6 @@ def test_pending_invites_become_assignments() -> None:
         removed = OldAssignment.objects.create(
             job_id=job.pk, recruiter_id=came_back.pk, left_at=timezone.now()
         )
-        # An invite nobody could answer any more (the old `open_invites`: a live job only) stays
-        # nothing: the job was deleted or closed before the conversion.
-        deleted_job = JobFactory(on_marketplace=False, deleted_at=timezone.now(), team__share=False)
-        closed_job = JobFactory(on_marketplace=False, status=JobStatus.CLOSED, team__share=False)
         for dead in (deleted_job, closed_job):
             JobInvite.objects.create(job_id=dead.pk, recruiter_id=waiting.pk, status="pending")
     finally:
@@ -429,3 +430,17 @@ def test_team_column_is_gone_and_reverse_restores_the_first_team(migrator: Migra
     assert "team_id" not in _job_columns()
     # The teams and viewers were never touched on the way.
     assert list(Job.objects.get(pk=shared.pk).teams.order_by("name")) == [alpha, beta, zeta]
+
+
+@pytest.mark.parametrize("table", ["jobs_job", "jobs_historicaljob"])
+def test_working_hours_note_has_a_database_default(table: str) -> None:
+    """Code from before 0016 still INSERTs jobs (without the column) during a deploy."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT column_default FROM information_schema.columns"
+            " WHERE table_name = %s AND column_name = 'working_hours_note'",
+            [table],
+        )
+        (default,) = cursor.fetchone()
+
+    assert default == "''::character varying"

@@ -3206,6 +3206,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedOpsRecruiterList'
           description: ''
+    post:
+      operationId: ops_recruiters_create
+      description: Open a headhunter account, already approved, and email them an
+        invite to set a password. Nothing is saved unless the invite goes out (502).
+      tags:
+      - ops
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpsRecruiterCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OpsRecruiterCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OpsRecruiterCreateRequest'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsRecruiter'
+          description: ''
   /api/v1/ops/recruiters/{id}/approve:
     post:
       operationId: ops_recruiters_approve_create
@@ -3387,6 +3414,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecruiterProfile'
+          description: ''
+  /api/v1/recruiters/me/companies/{id}:
+    get:
+      operationId: recruiters_companies_retrieve
+      description: A company with a job the headhunter may open; any other, or an
+        unknown id, is 404.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - recruiters
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecruiterCompany'
           description: ''
   /api/v1/recruiters/me/jobs:
     get:
@@ -4403,11 +4453,6 @@ components:
           oneOf:
           - $ref: '#/components/schemas/SizeRangeEnum'
           - $ref: '#/components/schemas/BlankEnum'
-        bd_headcount:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          nullable: true
         located:
           oneOf:
           - $ref: '#/components/schemas/LocationEnum'
@@ -5251,6 +5296,17 @@ components:
           oneOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        work_start:
+          type: string
+          format: time
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          nullable: true
+        working_hours_note:
+          type: string
+          maxLength: 120
         reporting_line:
           type: string
         role_type:
@@ -5653,6 +5709,17 @@ components:
           oneOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        work_start:
+          type: string
+          format: time
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          nullable: true
+        working_hours_note:
+          type: string
+          maxLength: 120
         reporting_line:
           type: string
         role_type:
@@ -5866,6 +5933,17 @@ components:
           oneOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        work_start:
+          type: string
+          format: time
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          nullable: true
+        working_hours_note:
+          type: string
+          maxLength: 120
         reporting_line:
           type: string
         role_type:
@@ -6631,6 +6709,19 @@ components:
           allOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
           readOnly: true
+        work_start:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        working_hours_note:
+          type: string
+          readOnly: true
         reporting_line:
           type: string
           readOnly: true
@@ -6728,8 +6819,11 @@ components:
       - team_names
       - title
       - why_we_need_you
+      - work_end
       - work_model
+      - work_start
       - working_hours
+      - working_hours_note
     OpsJobListItem:
       type: object
       description: A job as Sparktal staff list it.
@@ -7065,6 +7159,30 @@ components:
       - status
       - submitted_at
       - years_experience
+    OpsRecruiterCreateRequest:
+      type: object
+      description: Open a headhunter account and email them an invite.
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 60
+        phone:
+          type: string
+          default: ''
+      required:
+      - email
+      - full_name
+      - nickname
     OpsRecruiterRef:
       type: object
       properties:
@@ -7478,11 +7596,6 @@ components:
           oneOf:
           - $ref: '#/components/schemas/SizeRangeEnum'
           - $ref: '#/components/schemas/BlankEnum'
-        bd_headcount:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          nullable: true
         located:
           oneOf:
           - $ref: '#/components/schemas/LocationEnum'
@@ -7566,6 +7679,17 @@ components:
           oneOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        work_start:
+          type: string
+          format: time
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          nullable: true
+        working_hours_note:
+          type: string
+          maxLength: 120
         reporting_line:
           type: string
         role_type:
@@ -7879,6 +8003,17 @@ components:
           oneOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        work_start:
+          type: string
+          format: time
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          nullable: true
+        working_hours_note:
+          type: string
+          maxLength: 120
         languages:
           type: array
           items:
@@ -7929,6 +8064,77 @@ components:
       required:
       - last_read_at
       - unread_count
+    RecruiterCompany:
+      type: object
+      description: 'A company as a headhunter who can open one of its jobs reads it:
+        no bounty, no BD.'
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        industry:
+          type: string
+          readOnly: true
+        company_type:
+          type: string
+          readOnly: true
+        year_incorporated:
+          type: integer
+          readOnly: true
+          nullable: true
+        size_range:
+          type: string
+          readOnly: true
+        located:
+          type: string
+          readOnly: true
+        about:
+          type: string
+          readOnly: true
+        website:
+          type: string
+          format: uri
+          readOnly: true
+        linkedin:
+          type: string
+          format: uri
+          readOnly: true
+        facebook:
+          type: string
+          format: uri
+          readOnly: true
+        logo:
+          type: string
+          nullable: true
+          readOnly: true
+        banner:
+          type: string
+          nullable: true
+          readOnly: true
+        offices:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecruiterOffice'
+          readOnly: true
+      required:
+      - about
+      - banner
+      - company_type
+      - facebook
+      - id
+      - industry
+      - linkedin
+      - located
+      - logo
+      - name
+      - offices
+      - size_range
+      - website
+      - year_incorporated
     RecruiterJob:
       type: object
       properties:
@@ -7947,6 +8153,7 @@ components:
           type: object
           additionalProperties:
             type: string
+            nullable: true
           readOnly: true
         work_model:
           $ref: '#/components/schemas/WorkModelEnum'
@@ -8046,6 +8253,7 @@ components:
           type: object
           additionalProperties:
             type: string
+            nullable: true
           readOnly: true
         work_model:
           allOf:
@@ -8108,6 +8316,19 @@ components:
         working_hours:
           allOf:
           - $ref: '#/components/schemas/WorkingHoursEnum'
+          readOnly: true
+        work_start:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        work_end:
+          type: string
+          format: time
+          readOnly: true
+          nullable: true
+        working_hours_note:
+          type: string
           readOnly: true
         reporting_line:
           type: string
@@ -8229,8 +8450,27 @@ components:
       - target_start_date
       - title
       - why_we_need_you
+      - work_end
       - work_model
+      - work_start
       - working_hours
+      - working_hours_note
+    RecruiterOffice:
+      type: object
+      properties:
+        label:
+          type: string
+          readOnly: true
+        address:
+          type: string
+          readOnly: true
+        is_head_office:
+          type: boolean
+          readOnly: true
+      required:
+      - address
+      - is_head_office
+      - label
     RecruiterOnJob:
       type: object
       properties:
@@ -9097,11 +9337,13 @@ components:
       - 40h_mon_fri
       - 44h_mon_sat_half
       - 48h_mon_sat
+      - other
       type: string
       description: |-
         * `40h_mon_fri` - 40h (Mon - Fri)
         * `44h_mon_sat_half` - 44h (Mon - Fri + half Sat)
         * `48h_mon_sat` - 48h (Mon - Sat)
+        * `other` - Other
   securitySchemes:
     cookieAuth:
       type: apiKey

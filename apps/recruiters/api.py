@@ -1,5 +1,5 @@
 from django.contrib.auth import login
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from django.http import Http404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -12,6 +12,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.candidates.models import Application, Stage
+from apps.companies.models import Company
 from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
 from apps.jobs.marketplace import annotate_joined_jobs
 from apps.jobs.models import Job, JobStatus
@@ -19,6 +20,7 @@ from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter, recr
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.serializers import (
     NicknameCheckSerializer,
+    RecruiterCompanySerializer,
     RecruiterJobCountsSerializer,
     RecruiterJobDetailSerializer,
     RecruiterJobSerializer,
@@ -175,6 +177,21 @@ class RecruiterJobDetailView(RetrieveAPIView[Job]):
         return annotate_joined_jobs(
             jobs_open_to(recruiter).select_related("company", "office"), recruiter
         )
+
+
+@extend_schema_view(
+    get=extend_schema(operation_id="recruiters_companies_retrieve", tags=["recruiters"])
+)
+class RecruiterCompanyView(RetrieveAPIView[Company]):
+    """A company with a job the headhunter may open; any other, or an unknown id, is 404."""
+
+    queryset = Company.objects.none()
+    permission_classes = (IsApprovedRecruiter,)
+    serializer_class = RecruiterCompanySerializer
+
+    def get_queryset(self) -> QuerySet[Company]:
+        openable = jobs_open_to(_recruiter(self)).filter(company_id=OuterRef("pk"))
+        return Company.objects.filter(Exists(openable)).prefetch_related("offices")
 
 
 SCREENED_STAGES = (Stage.SCREEN, Stage.INTERVIEW, Stage.OFFER, Stage.ONBOARDED)

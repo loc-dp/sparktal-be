@@ -72,10 +72,12 @@ from apps.ops.serializers import (
     OpsMarkPaidSerializer,
     OpsOverviewSerializer,
     OpsPlacementSerializer,
+    OpsRecruiterCreateSerializer,
     OpsRecruiterRejectSerializer,
     OpsRecruiterSerializer,
 )
 from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.provisioning import INVITE_FAILED, InviteFailed, create_recruiter_with_invite
 from apps.recruiters.review import approve_recruiter, reject_recruiter
 
 BOUNTY_FIELDS = ("bounty_type", "bounty_pct", "bounty_amount")
@@ -467,9 +469,19 @@ def ops_recruiters() -> QuerySet[RecruiterProfile]:
             "Every recruiter, or the ones in one state. The review queue is `pending`, oldest "
             "submission first; the rest read by nickname."
         ),
-    )
+    ),
+    post=extend_schema(
+        tags=["ops"],
+        operation_id="ops_recruiters_create",
+        description=(
+            "Open a headhunter account, already approved, and email them an invite to set a "
+            "password. Nothing is saved unless the invite goes out (502)."
+        ),
+        request=OpsRecruiterCreateSerializer,
+        responses={201: OpsRecruiterSerializer},
+    ),
 )
-class OpsRecruiterListView(ListAPIView[RecruiterProfile]):
+class OpsRecruiterListCreateView(ListCreateAPIView[RecruiterProfile]):
     permission_classes = (IsSparktalStaff,)
     serializer_class = OpsRecruiterSerializer
     pagination_class = DefaultPagination
@@ -478,6 +490,25 @@ class OpsRecruiterListView(ListAPIView[RecruiterProfile]):
 
     def get_queryset(self) -> QuerySet[RecruiterProfile]:
         return ops_recruiters()
+
+    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        form = OpsRecruiterCreateSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        staff = request.user
+        assert isinstance(staff, User), "IsSparktalStaff must run before this view"
+        data = form.validated_data
+        try:
+            profile = create_recruiter_with_invite(
+                email=data["email"],
+                full_name=data["full_name"],
+                nickname=data["nickname"],
+                phone=str(data["phone"] or ""),
+                by=staff,
+            )
+        except InviteFailed:
+            return Response({"detail": INVITE_FAILED}, status=502)
+        row = get_object_or_404(ops_recruiters(), pk=profile.pk)
+        return Response(OpsRecruiterSerializer(row).data, status=201)
 
 
 class OpsRecruiterReviewView(APIView):

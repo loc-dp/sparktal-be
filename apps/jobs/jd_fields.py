@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, time
 from typing import Any
 
 from django.utils import timezone
@@ -16,6 +16,7 @@ from apps.jobs.functions import guess_function
 from apps.jobs.models import (
     INTERVIEW_ROUNDS_MAX,
     INTERVIEW_ROUNDS_MIN,
+    WORKING_HOURS_NOTE_MAX_LENGTH,
     JobFunction,
     Language,
     PayBasis,
@@ -54,6 +55,7 @@ BULLET = re.compile(r"^(?:[•●○◦▪▫■□►▸✓✔➢➤\-–—*+�
 # Layout leftovers at the end of an item: a list separator ("Lập kế hoạch;"), dots after
 # its full stop ("theo qui định. …."), a space before its full stop ("nhân viên .").
 TRAILING = re.compile(r"\s*[;,]+$|(?<=\.)\s+[.…]+$|\s+(?=[.…]+$)")
+CLOCK = re.compile(r"(?P<hour>\d{1,2}):(?P<minute>\d{2})(?::\d{2})?")
 SENTENCE_BREAK = re.compile(r"[.!?;:\n]+")
 # Telling the JD's own language: share of words with a Vietnamese letter, or of English
 # function words. On the 30 test JDs, Vietnamese ones score 0.37 or more, English ones 0.01
@@ -283,6 +285,38 @@ def _skills(value: Any) -> list[str]:
     return skills[:MAX_SKILLS]
 
 
+def _clock(value: Any) -> time | None:
+    """A time of day written "H:MM" or "HH:MM", seconds allowed; anything else is None."""
+    match = CLOCK.fullmatch(value.strip()) if isinstance(value, str) else None
+    if match is None:
+        return None
+    try:
+        return time(int(match["hour"]), int(match["minute"]))
+    except ValueError:
+        return None
+
+
+def _working_hours(raw: dict[str, Any]) -> dict[str, Any]:
+    """The type, and with it either its times or Other's note, as the job form takes them
+    (spec 2026-12-06 §3). Times come only as a pair that ends after it starts; Other with
+    nothing to say is no answer."""
+    work_type = _choice(raw.get("working_hours"), WorkingHours.values)
+    # `_capped` keeps one character over when there is no space to cut at.
+    note = _capped(raw.get("working_hours_note"), WORKING_HOURS_NOTE_MAX_LENGTH)
+    note = note[:WORKING_HOURS_NOTE_MAX_LENGTH].strip()
+    start, end = _clock(raw.get("work_start")), _clock(raw.get("work_end"))
+    if work_type == WorkingHours.OTHER and not note:
+        work_type = ""
+    if not work_type or work_type == WorkingHours.OTHER or not (start and end and start < end):
+        start = end = None
+    return {
+        "working_hours": work_type,
+        "work_start": start.strftime("%H:%M") if start else None,
+        "work_end": end.strftime("%H:%M") if end else None,
+        "working_hours_note": note if work_type == WorkingHours.OTHER else "",
+    }
+
+
 def normalize_jd(raw: dict[str, Any], offices: list[OfficeRef], source: str = "") -> dict[str, Any]:
     """Return the full JD field contract, dropping any value that would not fit.
 
@@ -314,7 +348,7 @@ def normalize_jd(raw: dict[str, Any], offices: list[OfficeRef], source: str = ""
         "office": office,
         "unmatched_city": _city(raw.get("city"), raw.get("location"), work_model, office),
         "skills": skills,
-        "working_hours": _choice(raw.get("working_hours"), WorkingHours.values),
+        **_working_hours(raw),
         "role_type": _choice(raw.get("role_type"), RoleType.values),
         "languages": _languages(raw.get("languages"), source if raw else ""),
         "salary_negotiable": _flag(raw.get("salary_negotiable")),

@@ -59,7 +59,11 @@ class ParsedJd(BaseModel):
     salary_negotiable: bool | None
     pay_basis: Literal["gross", "net"] | None
     work_model: Literal["onsite", "hybrid", "remote"] | None
-    working_hours: Literal["40h_mon_fri", "44h_mon_sat_half", "48h_mon_sat"] | None
+    working_hours: Literal["40h_mon_fri", "44h_mon_sat_half", "48h_mon_sat", "other"] | None
+    # "HH:MM", 24-hour clock.
+    work_start: str | None
+    work_end: str | None
+    working_hours_note: str | None
     # The place as written, so a city outside the codes can still be named to the company.
     location: str | None
     city: str | None
@@ -214,7 +218,15 @@ def instructions() -> str:
         "half a Saturday), '48h_mon_sat' (48 hours, Monday to Saturday). A stated weekly "
         "total decides ('48 giờ/tuần' is 48h_mon_sat; 'Monday–Saturday, 44 hours per week' is "
         "44h_mon_sat_half); otherwise the days and daily hours do ('08:00 - 17:00, Thứ 2 - 7' "
-        "is 48h_mon_sat). Null for shifts, alternate Saturdays or any other schedule.\n"
+        "is 48h_mon_sat). 'other' for a stated schedule that fits none of the three (shifts, "
+        "alternate Saturdays, part-time, other weekly totals). Null when the JD states no "
+        "schedule.\n"
+        "- work_start, work_end: the daily start and end time as HH:MM on the 24-hour clock "
+        "('8h - 17h30' is 08:00 and 17:30), only when the JD states them and working_hours is "
+        "one of the three types; else null.\n"
+        "- working_hours_note: only when working_hours is 'other': the JD's own wording of the "
+        "schedule, verbatim, at most 120 characters ('Làm việc theo ca 06:00 - 14:00 / 14:00 - "
+        "22:00'); else null.\n"
         "- location: the city or province where the job is done, as the JD names it ('Thủ Đức, "
         "TP.HCM', 'Vũng Tàu', 'Hải Dương'): place names only, no street address or notes, and "
         "no country unless the job is outside Vietnam ('Tokyo, Japan', 'Singapore'). "

@@ -2,6 +2,7 @@ from django.urls import path
 
 from apps.recruiters.api import (
     NicknameCheckView,
+    RecruiterCompanyView,
     RecruiterJobCountsView,
     RecruiterJobDetailView,
     RecruiterJobsListView,
@@ -21,6 +22,11 @@ urlpatterns = [
         "recruiters/me/jobs/<uuid:pk>",
         RecruiterJobDetailView.as_view(),
         name="recruiter-job-detail",
+    ),
+    path(
+        "recruiters/me/companies/<uuid:pk>",
+        RecruiterCompanyView.as_view(),
+        name="recruiter-company",
     ),
     path("recruiters/me/overview", RecruiterOverviewView.as_view(), name="recruiter-overview"),
     path("recruiters/me", RecruiterMeView.as_view(), name="recruiter-me"),

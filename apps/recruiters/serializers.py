@@ -10,6 +10,8 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User, UserKind
+from apps.companies.models import Company, Office
+from apps.companies.serializers import absolute_file_url
 from apps.jobs.bounty import CommissionReadFields
 from apps.jobs.models import Job, JobFunction
 from apps.jobs.serializers import BRIEF_FIELDS
@@ -189,9 +191,13 @@ class RecruiterJobSerializer(CommissionReadFields, serializers.ModelSerializer[J
             "note_for_recruiters",
         )
 
-    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
-    def get_company(self, job: Job) -> dict[str, str]:
-        return {"id": str(job.company_id), "name": job.company.name}
+    @extend_schema_field(serializers.DictField(child=serializers.CharField(allow_null=True)))
+    def get_company(self, job: Job) -> dict[str, str | None]:
+        return {
+            "id": str(job.company_id),
+            "name": job.company.name,
+            "logo": absolute_file_url(job.company.logo, self.context.get("request")),
+        }
 
 
 class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
@@ -241,13 +247,62 @@ class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerial
         )
         read_only_fields = fields
 
-    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
-    def get_company(self, job: Job) -> dict[str, str]:
+    @extend_schema_field(serializers.DictField(child=serializers.CharField(allow_null=True)))
+    def get_company(self, job: Job) -> dict[str, str | None]:
         return {
             "id": str(job.company_id),
             "name": job.company.name,
             "industry": job.company.get_industry_display(),
+            "logo": absolute_file_url(job.company.logo, self.context.get("request")),
         }
+
+
+class RecruiterOfficeSerializer(serializers.ModelSerializer[Office]):
+    label = serializers.CharField(read_only=True)  # type: ignore[assignment]  # shadows Field.label
+    is_head_office = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Office
+        fields = ("label", "address", "is_head_office")
+        read_only_fields = fields
+
+
+class RecruiterCompanySerializer(serializers.ModelSerializer[Company]):
+    """A company as a headhunter who can open one of its jobs reads it: no bounty, no BD."""
+
+    industry = serializers.CharField(source="get_industry_display", read_only=True)
+    company_type = serializers.CharField(source="get_company_type_display", read_only=True)
+    size_range = serializers.CharField(source="get_size_range_display", read_only=True)
+    located = serializers.CharField(source="get_located_display", read_only=True)
+    logo = serializers.SerializerMethodField()
+    banner = serializers.SerializerMethodField()
+    offices = RecruiterOfficeSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Company
+        fields = (
+            "id",
+            "name",
+            "industry",
+            "company_type",
+            "year_incorporated",
+            "size_range",
+            "located",
+            "about",
+            "website",
+            "linkedin",
+            "facebook",
+            "logo",
+            "banner",
+            "offices",
+        )
+        read_only_fields = fields
+
+    def get_logo(self, company: Company) -> str | None:
+        return absolute_file_url(company.logo, self.context.get("request"))
+
+    def get_banner(self, company: Company) -> str | None:
+        return absolute_file_url(company.banner, self.context.get("request"))
 
 
 # A job the headhunter holds with no CV on it yet, read from the `Job` itself.

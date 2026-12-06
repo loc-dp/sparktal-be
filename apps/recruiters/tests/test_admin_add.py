@@ -109,7 +109,7 @@ def test_mail_failure_leaves_nothing(admin_client: Client, monkeypatch: pytest.M
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise InviteError("The mail server refused the invite.")
 
-    monkeypatch.setattr("apps.recruiters.admin.send_password_invite", refuse)
+    monkeypatch.setattr("apps.recruiters.provisioning.send_password_invite", refuse)
     before = counts()
 
     response = admin_client.post(add_url(), form())

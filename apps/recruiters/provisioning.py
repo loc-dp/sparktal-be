@@ -1,18 +1,27 @@
-"""Opening a headhunter account (spec: Sparktal staff create it in one step, in the Django admin).
+"""Opening a headhunter account: Sparktal staff create it in one step, in the Django admin or
+through the ops endpoint (`apps.ops.api.OpsRecruiterListCreateView`).
 
 The headhunter does not sign up and wait for review: Sparktal creates the account and the profile,
-already approved, and the caller sends the invite so the person can set a password. The caller
-sends it inside the same transaction, so an email that cannot be sent leaves nothing behind.
+already approved. `create_recruiter_with_invite` sends the invite so the person can set a password,
+inside the same savepoint, so an email that cannot be sent leaves nothing behind.
 """
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.accounts.invites import InviteError, send_password_invite
 from apps.accounts.models import User, UserKind
 from apps.companies.members import EMAIL_TAKEN
+from apps.companies.provisioning import SPARKTAL_INVITER
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.serializers import NICKNAME_TAKEN, clean_nickname, nickname_is_free
+
+INVITE_FAILED = "The invite email could not be sent. Nothing was created."
+
+
+class InviteFailed(Exception):
+    """The invite email could not be sent, so the account was not kept."""
 
 
 @transaction.atomic
@@ -60,3 +69,22 @@ def provision_recruiter(
             )
     except IntegrityError as exc:  # lost a race for the same nickname
         raise nickname_taken from exc
+
+
+def create_recruiter_with_invite(
+    *, email: str, full_name: str, nickname: str, phone: str = "", by: User
+) -> RecruiterProfile:
+    """`provision_recruiter` and the password invite, in one savepoint.
+
+    An invite that cannot be sent rolls the account back and raises `InviteFailed`. Field
+    problems raise rest_framework ValidationError keyed by field, as `provision_recruiter` does.
+    """
+    try:
+        with transaction.atomic():
+            profile = provision_recruiter(
+                email=email, full_name=full_name, nickname=nickname, phone=phone, by=by
+            )
+            send_password_invite(email, role_label="Headhunter", invited_by=SPARKTAL_INVITER)
+    except InviteError as exc:
+        raise InviteFailed(INVITE_FAILED) from exc
+    return profile

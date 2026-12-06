@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.companies.models import Company, Location
 from apps.companies.tests.factories import OfficeFactory
+from apps.companies.tests.test_images import CaptureCommits, solid_png
 from apps.jobs.tests.factories import JobFactory
 
 pytestmark = pytest.mark.django_db
@@ -44,6 +45,23 @@ def test_hiring_manager_can_read_but_not_write(client_for: ClientFor, company_hm
     assert client.patch(URL, {"name": "Renamed"}, format="json").status_code == 403
 
 
+def test_company_payload_has_no_bd_headcount(
+    client_for: ClientFor, company_ta: User, company: Company
+) -> None:
+    assert "bd_headcount" not in client_for(company_ta).get(URL).json()
+
+
+def test_bd_headcount_in_patch_is_ignored(
+    client_for: ClientFor, company_admin: User, company: Company
+) -> None:
+    response = client_for(company_admin).patch(URL, {"bd_headcount": 12}, format="json")
+
+    assert response.status_code == 200
+    assert "bd_headcount" not in response.json()
+    company.refresh_from_db()
+    assert not hasattr(company, "bd_headcount")
+
+
 def test_recruiter_has_no_company(client_for: ClientFor, recruiter_user: User) -> None:
     assert client_for(recruiter_user).get(URL).status_code == 404
 
@@ -55,7 +73,6 @@ def test_patch_updates_fields_and_replaces_offices(
         URL,
         {
             "year_incorporated": 2018,
-            "bd_headcount": 20,
             "offices": [
                 {"address": "1 Lê Duẩn, District 1, Ho Chi Minh City", "city": "hcm"},
                 {"address": "72 Lê Thánh Tôn, Ha Noi", "city": "hn"},
@@ -236,11 +253,87 @@ def test_logo_upload_and_delete(
     response = client.put(f"{URL}/logo", {"file": upload}, format="multipart")
 
     assert response.status_code == 200
-    assert response.json()["logo_url"].endswith(".png")
+    assert response.json()["logo_url"].endswith(".webp")
     company.refresh_from_db()
     assert company.logo
 
     assert client.delete(f"{URL}/logo").status_code == 200
+    company.refresh_from_db()
+    assert not company.logo
+
+
+def test_uploaded_logo_is_stored_as_webp(
+    client_for: ClientFor, company_admin: User, company: Company
+) -> None:
+    upload = SimpleUploadedFile("logo.png", png_bytes((2000, 1000)), content_type="image/png")
+
+    response = client_for(company_admin).put(f"{URL}/logo", {"file": upload}, format="multipart")
+
+    assert response.status_code == 200
+    company.refresh_from_db()
+    assert str(company.logo.name).endswith(".webp")
+    with company.logo.open("rb") as stored:
+        image = Image.open(stored)
+        assert (image.format, image.size) == ("WEBP", (512, 256))
+
+
+def test_replacing_a_logo_deletes_the_old_object(
+    client_for: ClientFor,
+    company_admin: User,
+    company: Company,
+    django_capture_on_commit_callbacks: CaptureCommits,
+) -> None:
+    client = client_for(company_admin)
+    names = []
+    for _ in range(2):
+        upload = SimpleUploadedFile("logo.png", png_bytes(), content_type="image/png")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.put(f"{URL}/logo", {"file": upload}, format="multipart")
+        assert response.status_code == 200
+        company.refresh_from_db()
+        names.append(company.logo.name)
+
+    first = names[0]
+    assert company.logo.name != first
+    assert not company.logo.storage.exists(first)
+    assert company.logo.storage.exists(company.logo.name)
+
+
+def test_undecodable_file_is_refused_and_not_stored(
+    client_for: ClientFor, company_admin: User, company: Company, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Passes `validate_image`'s check but Pillow cannot decode it when converting.
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise ValueError("cannot decode")
+
+    monkeypatch.setattr("apps.companies.api.shrink_to_webp", refuse)
+    upload = SimpleUploadedFile("logo.png", png_bytes(), content_type="image/png")
+
+    response = client_for(company_admin).put(f"{URL}/logo", {"file": upload}, format="multipart")
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "file": ["“logo.png” isn't a supported image. Use PNG, JPG or WebP."]
+    }
+    company.refresh_from_db()
+    assert not company.logo
+
+
+@pytest.mark.parametrize("side", [12_000, 14_000], ids=["over_pixel_cap", "decompression_bomb"])
+def test_absurd_pixel_counts_are_refused_and_not_stored(
+    client_for: ClientFor, company_admin: User, company: Company, side: int
+) -> None:
+    # A few hundred KB on the wire, gigabytes once decoded.
+    huge = solid_png(side, side)
+    assert len(huge) < 1024 * 1024
+    upload = SimpleUploadedFile("logo.png", huge, content_type="image/png")
+
+    response = client_for(company_admin).put(f"{URL}/logo", {"file": upload}, format="multipart")
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "file": ["“logo.png” isn't a supported image. Use PNG, JPG or WebP."]
+    }
     company.refresh_from_db()
     assert not company.logo
 

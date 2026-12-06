@@ -44,6 +44,8 @@ def payload(company: Company, **overrides: Any) -> dict[str, Any]:
         "skills": ["FP&A", "IFRS", "Treasury"],
         "role_type": "new_position",
         "working_hours": "40h_mon_fri",
+        "work_start": "08:30",
+        "work_end": "17:30",
         "languages": ["vi", "en"],
         # The full body is only checked when the job is sent or posted.
         "intent": "submit",

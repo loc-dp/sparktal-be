@@ -2,20 +2,20 @@ from typing import Any
 
 from django import forms
 from django.contrib import admin, messages
-from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest
 from rest_framework.exceptions import ValidationError as ApiValidationError
 
-from apps.accounts.invites import InviteError, send_password_invite
 from apps.accounts.models import User
-from apps.companies.provisioning import SPARKTAL_INVITER
 from apps.recruiters.models import RecruiterProfile
-from apps.recruiters.provisioning import provision_recruiter
+from apps.recruiters.provisioning import (
+    INVITE_FAILED,
+    InviteFailed,
+    create_recruiter_with_invite,
+)
 from apps.recruiters.review import ReviewError, approve_recruiter, reject_recruiter
 
 ADD_FIELDS = ("email", "full_name", "nickname", "phone")
-INVITE_FAILED = "The invite email could not be sent. Nothing was created."
 
 
 class RecruiterAddForm(forms.ModelForm):  # type: ignore[type-arg]
@@ -44,21 +44,17 @@ class RecruiterAddForm(forms.ModelForm):  # type: ignore[type-arg]
         if self.errors:
             return cleaned
         try:
-            with transaction.atomic():
-                self.profile = provision_recruiter(
-                    email=cleaned["email"],
-                    full_name=cleaned["full_name"],
-                    nickname=cleaned["nickname"],
-                    phone=str(cleaned["phone"] or ""),
-                    by=self.by,
-                )
-                send_password_invite(
-                    cleaned["email"], role_label="Headhunter", invited_by=SPARKTAL_INVITER
-                )
+            self.profile = create_recruiter_with_invite(
+                email=cleaned["email"],
+                full_name=cleaned["full_name"],
+                nickname=cleaned["nickname"],
+                phone=str(cleaned["phone"] or ""),
+                by=self.by,
+            )
         except ApiValidationError as exc:
             for field, problems in dict(exc.detail).items():  # type: ignore[arg-type]
                 self.add_error(field, [str(problem) for problem in problems])
-        except InviteError:
+        except InviteFailed:
             self.add_error(None, INVITE_FAILED)
         return cleaned
 

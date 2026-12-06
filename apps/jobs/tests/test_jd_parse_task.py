@@ -62,6 +62,9 @@ def claude_returns(
         "allowances": [],
         "salary_negotiable": None,
         "working_hours": None,
+        "work_start": None,
+        "work_end": None,
+        "working_hours_note": None,
     }
 
     def parse(**kwargs: Any) -> SimpleNamespace:

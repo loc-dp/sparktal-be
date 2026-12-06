@@ -2,10 +2,18 @@ from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
 
+from django import forms
 from django.contrib import admin
+from django.core.files.uploadedfile import UploadedFile
 from django.db.models import QuerySet
 from django.http import HttpRequest
 
+from apps.companies.images import (
+    IMAGE_LIMITS,
+    ImageKind,
+    delete_after_commit,
+    shrink_to_webp,
+)
 from apps.companies.members import seat_changed
 from apps.companies.models import Company, CompanyMembership, Office, Team
 from apps.companies.teams import TEAM_HAS_JOBS, jobs_listing
@@ -41,12 +49,43 @@ class MembershipInline(admin.TabularInline):  # type: ignore[type-arg]
     autocomplete_fields = ("user", "team")
 
 
+class CompanyAdminForm(forms.ModelForm):  # type: ignore[type-arg]
+    """A logo or banner picked in the admin is stored small as WebP, like an API upload."""
+
+    def _shrunk(self, kind: ImageKind) -> Any:
+        value = self.cleaned_data.get(kind)
+        if not isinstance(value, UploadedFile):  # unchanged, or the clear box
+            return value
+        try:
+            return shrink_to_webp(value, kind)
+        except ValueError as exc:
+            raise forms.ValidationError(
+                f"“{value.name}” isn't a supported image. Use PNG, JPG or WebP."
+            ) from exc
+
+    def clean_logo(self) -> Any:
+        return self._shrunk("logo")
+
+    def clean_banner(self) -> Any:
+        return self._shrunk("banner")
+
+
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     list_display = ("name", "industry", "company_type", "located", "profile_completed_at")
     list_filter = ("industry", "company_type", "located")
     search_fields = ("name",)
+    form = CompanyAdminForm
     inlines = (OfficeInline, MembershipInline)
+
+    def save_model(self, request: HttpRequest, obj: Company, form: Any, change: bool) -> None:
+        super().save_model(request, obj, form, change)
+        # `form` already converted a new upload (see CompanyAdminForm); the file it replaced, or
+        # the one a cleared box dropped, goes once the whole admin save has committed.
+        for kind in IMAGE_LIMITS:
+            old = form.initial.get(kind)
+            if kind in form.changed_data and old and old.name != getattr(obj, kind).name:
+                delete_after_commit(old.storage, old.name)
 
     def save_formset(
         self,

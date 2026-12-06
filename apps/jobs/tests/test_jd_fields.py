@@ -43,6 +43,9 @@ def raw(**overrides: Any) -> dict[str, Any]:
         "allowances": [],
         "salary_negotiable": None,
         "working_hours": None,
+        "work_start": None,
+        "work_end": None,
+        "working_hours_note": None,
         **overrides,
     }
 
@@ -76,6 +79,9 @@ def test_the_full_contract_comes_back_even_from_nothing() -> None:
         "unmatched_city": "",
         "skills": [],
         "working_hours": "",
+        "work_start": None,
+        "work_end": None,
+        "working_hours_note": "",
         "role_type": "",
         "languages": [],
         "salary_negotiable": None,
@@ -444,3 +450,49 @@ def test_the_language_a_jd_is_written_in_is_added(
 
 def test_a_file_that_is_not_a_jd_gets_no_language() -> None:
     assert normalize_jd(raw(is_job_description=False), [], ENGLISH_JD)["languages"] == []
+
+
+def test_jd_fields_maps_times() -> None:
+    fields = normalize_jd(
+        raw(working_hours="40h_mon_fri", work_start="8:30", work_end="17:30:00"), []
+    )
+    assert (fields["work_start"], fields["work_end"]) == ("08:30", "17:30")
+    assert fields["working_hours_note"] == ""
+
+    # Junk, half a range or a range ending before it starts: no times, the type stays.
+    for start, end in (("sáng", "17:30"), ("08:30", None), ("25:00", "26:00"), ("17:30", "08:30")):
+        fields = normalize_jd(raw(working_hours="40h_mon_fri", work_start=start, work_end=end), [])
+        assert (fields["work_start"], fields["work_end"]) == (None, None), (start, end)
+        assert fields["working_hours"] == "40h_mon_fri"
+
+    # Times without a type have nowhere to go.
+    fields = normalize_jd(raw(work_start="08:30", work_end="17:30"), [])
+    assert (fields["working_hours"], fields["work_start"], fields["work_end"]) == ("", None, None)
+
+
+def test_jd_fields_other_keeps_note() -> None:
+    note = "Làm việc theo ca:  06:00 - 14:00 /\n 14:00 - 22:00, nghỉ 1 ngày/tuần"
+    fields = normalize_jd(
+        raw(working_hours="other", working_hours_note=note, work_start="06:00", work_end="14:00"),
+        [],
+    )
+
+    assert fields["working_hours"] == "other"
+    assert fields["working_hours_note"] == (
+        "Làm việc theo ca: 06:00 - 14:00 / 14:00 - 22:00, nghỉ 1 ngày/tuần"
+    )
+    assert (fields["work_start"], fields["work_end"]) == (None, None)
+    # Capped to what the form takes; Other with nothing to say is no answer.
+    assert (
+        len(
+            normalize_jd(raw(working_hours="other", working_hours_note="x" * 300), [])[
+                "working_hours_note"
+            ]
+        )
+        <= 120
+    )
+    empty = normalize_jd(raw(working_hours="other", working_hours_note="  "), [])
+    assert (empty["working_hours"], empty["working_hours_note"]) == ("", "")
+    # A fixed type keeps no note.
+    fixed = normalize_jd(raw(working_hours="48h_mon_sat", working_hours_note="T2 - T7"), [])
+    assert fixed["working_hours_note"] == ""

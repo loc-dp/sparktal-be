@@ -31,6 +31,14 @@ def _is_http_url(url: str, suffixes: tuple[str, ...] | None = None) -> bool:
     return any(host == suffix or host.endswith(f".{suffix}") for suffix in suffixes)
 
 
+def absolute_file_url(file_field: FieldFile, request: Any) -> str | None:
+    """The public URL of an uploaded file, absolute when there is a request to say the host."""
+    if not file_field:
+        return None
+    url: str = file_field.url
+    return request.build_absolute_uri(url) if request else url
+
+
 class OfficeSerializer(serializers.ModelSerializer[Office]):
     # Sent back for an office that stays, so the jobs posted at it keep their location.
     id = serializers.UUIDField(required=False)
@@ -80,7 +88,6 @@ class CompanySerializer(serializers.ModelSerializer[Company]):
             "company_type",
             "year_incorporated",
             "size_range",
-            "bd_headcount",
             "located",
             "about",
             "website",
@@ -94,18 +101,11 @@ class CompanySerializer(serializers.ModelSerializer[Company]):
         )
         read_only_fields = ("id", "logo_url", "banner_url", "profile_completed", "can_edit")
 
-    def _absolute(self, file_field: FieldFile) -> str | None:
-        if not file_field:
-            return None
-        request = self.context.get("request")
-        url: str = file_field.url
-        return request.build_absolute_uri(url) if request else url
-
     def get_logo_url(self, company: Company) -> str | None:
-        return self._absolute(company.logo)
+        return absolute_file_url(company.logo, self.context.get("request"))
 
     def get_banner_url(self, company: Company) -> str | None:
-        return self._absolute(company.banner)
+        return absolute_file_url(company.banner, self.context.get("request"))
 
     def get_can_edit(self, company: Company) -> bool:
         request = self.context.get("request")
@@ -193,7 +193,6 @@ class CompanyCompleteSerializer(serializers.Serializer[Company]):
         "company_type": "Choose FDI or Vietnamese company.",
         "year_incorporated": "Enter the year your company was incorporated.",
         "size_range": "Select your company size in Vietnam.",
-        "bd_headcount": "Enter the number of BD staff in Vietnam (0 if none).",
         "located": "Select where your company is located in Vietnam.",
     }
 

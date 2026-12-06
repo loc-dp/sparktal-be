@@ -87,7 +87,6 @@ class Company(models.Model):
     company_type = models.CharField(max_length=8, choices=CompanyType.choices, blank=True)
     year_incorporated = models.PositiveSmallIntegerField(null=True, blank=True)
     size_range = models.CharField(max_length=16, choices=SizeRange.choices, blank=True)
-    bd_headcount = models.PositiveIntegerField(null=True, blank=True)
     located = models.CharField(max_length=8, choices=Location.choices, blank=True)
     about = models.TextField(blank=True)
     website = models.URLField(blank=True)

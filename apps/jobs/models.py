@@ -1,8 +1,10 @@
 import secrets
 import uuid
+from datetime import time
 from typing import Any
 
 from django.contrib.postgres.fields import ArrayField
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
@@ -52,6 +54,43 @@ class WorkingHours(models.TextChoices):
     MON_FRI = "40h_mon_fri", "40h (Mon - Fri)"
     MON_SAT_HALF = "44h_mon_sat_half", "44h (Mon - Fri + half Sat)"
     MON_SAT = "48h_mon_sat", "48h (Mon - Sat)"
+    OTHER = "other", "Other"
+
+
+WORK_TIMES_BOTH_MESSAGE = "Enter both a start and an end time."
+WORK_TIMES_ORDER_MESSAGE = "The end time must be later than the start time."
+WORK_HOURS_NOTE_MESSAGE = "Describe the working hours."
+WORKING_HOURS_NOTE_MAX_LENGTH = 120
+
+
+def normalise_working_hours(
+    work_type: str, start: time | None, end: time | None, note: str
+) -> tuple[time | None, time | None, str]:
+    """The start, end and note with what does not apply to `work_type` cleared (spec
+    2026-12-06 §3): a fixed type keeps no note, Other keeps no times, a blank type keeps none."""
+    if work_type == WorkingHours.OTHER:
+        return None, None, note.strip()
+    if work_type:
+        return start, end, ""
+    return None, None, ""
+
+
+def check_working_hours(
+    work_type: str, start: time | None, end: time | None, note: str
+) -> dict[str, str]:
+    """What disagrees in normalised working hours, by field. Never asks for a value a fixed type
+    may still lack (its times): that is the lifecycle's, when the job is sent or posted."""
+    if work_type == WorkingHours.OTHER:
+        return {} if note.strip() else {"working_hours_note": WORK_HOURS_NOTE_MESSAGE}
+    if start is None and end is None:
+        return {}
+    if start is None:
+        return {"work_start": WORK_TIMES_BOTH_MESSAGE}
+    if end is None:
+        return {"work_end": WORK_TIMES_BOTH_MESSAGE}
+    if end <= start:
+        return {"work_end": WORK_TIMES_ORDER_MESSAGE}
+    return {}
 
 
 class RoleType(models.TextChoices):
@@ -139,6 +178,13 @@ class Job(models.Model):
         Office, on_delete=models.SET_NULL, null=True, blank=True, related_name="jobs"
     )
     working_hours = models.CharField(max_length=24, choices=WorkingHours.choices, blank=True)
+    # A fixed type's daily hours (jobs posted before them have none); Other's own words.
+    work_start = models.TimeField(null=True, blank=True)
+    work_end = models.TimeField(null=True, blank=True)
+    # db_default too: code from before this field still INSERTs jobs during a deploy.
+    working_hours_note = models.CharField(
+        max_length=WORKING_HOURS_NOTE_MAX_LENGTH, blank=True, default="", db_default=""
+    )
 
     # Sparktal's to set (spec §8): empty until it does, and `apps.jobs.bounty` is the one validator.
     bounty_type = models.CharField(  # noqa: DJ001 - None is "no bounty yet", "" is not a type
@@ -182,6 +228,18 @@ class Job(models.Model):
 
     def __str__(self) -> str:
         return f"{self.title} @ {self.company.name}"
+
+    def clean(self) -> None:
+        """The working-hours rules the API applies too, so the Django Admin obeys them. Clears
+        what does not apply to the type; never requires a value."""
+        self.work_start, self.work_end, self.working_hours_note = normalise_working_hours(
+            self.working_hours, self.work_start, self.work_end, self.working_hours_note
+        )
+        errors = check_working_hours(
+            self.working_hours, self.work_start, self.work_end, self.working_hours_note
+        )
+        if errors:
+            raise ValidationError(errors)
 
     @property
     def location_label(self) -> str:

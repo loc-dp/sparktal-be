@@ -26,7 +26,6 @@ class CompanyFactory(DjangoModelFactory[Company]):
     company_type = CompanyType.FDI
     year_incorporated = 2019
     size_range = SizeRange.R100_500
-    bd_headcount = 12
     located = Location.HCM
     about = factory.Faker("paragraph", nb_sentences=8)
     profile_completed_at = factory.Faker("date_time_this_year", tzinfo=UTC)

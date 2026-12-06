@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from apps.accounts.invites import InviteError, send_password_invite
 from apps.companies.access import company_of, membership_of
 from apps.companies.home import home_payload
+from apps.companies.images import ImageKind, shrink_to_webp, store_image
 from apps.companies.members import (
     ACCOUNT_LOCKED,
     EMAIL_TAKEN,
@@ -66,6 +67,12 @@ def require_change_permission(request: Request, company: Company) -> None:
         raise PermissionDenied("Only a Company Admin or Talent Acquisition can edit this page.")
 
 
+def unsupported_image(file: UploadedFile[Any]) -> ValidationError:
+    return ValidationError(
+        {"file": [f"“{file.name}” isn't a supported image. Use PNG, JPG or WebP."]}
+    )
+
+
 def validate_image(file: UploadedFile[Any], kind: str) -> None:
     limit_mb = LIMITS_MB[kind]
     if file.size and file.size > limit_mb * 1024 * 1024:
@@ -73,14 +80,18 @@ def validate_image(file: UploadedFile[Any], kind: str) -> None:
         raise ValidationError(
             {"file": [f"This file is {size_mb:.1f} MB. The limit is {limit_mb} MB."]}
         )
-    unsupported = {"file": [f"“{file.name}” isn't a supported image. Use PNG, JPG or WebP."]}
     try:
         image = Image.open(file)
         image.verify()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValidationError(unsupported) from exc
+    except (
+        UnidentifiedImageError,
+        OSError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ) as exc:
+        raise unsupported_image(file) from exc
     if (image.format or "").upper() not in ACCEPTED_IMAGE_FORMATS:
-        raise ValidationError(unsupported)
+        raise unsupported_image(file)
     file.seek(0)
 
 
@@ -117,7 +128,7 @@ class CompanyCompleteView(APIView):
 
 class CompanyImageView(APIView):
     parser_classes = (MultiPartParser,)
-    kind = "logo"
+    kind: ImageKind = "logo"
 
     def _respond(self, request: Request, company: Company) -> Response:
         return Response(CompanySerializer(company, context={"request": request}).data)
@@ -129,8 +140,11 @@ class CompanyImageView(APIView):
         serializer.is_valid(raise_exception=True)
         file: UploadedFile[Any] = serializer.validated_data["file"]
         validate_image(file, self.kind)
-        setattr(company, self.kind, file)
-        company.save(update_fields=[self.kind, "updated_at"])
+        try:
+            converted = shrink_to_webp(file, self.kind)
+        except ValueError as exc:
+            raise unsupported_image(file) from exc
+        store_image(company, self.kind, converted)
         return self._respond(request, company)
 
     def delete(self, request: Request, *args: Any, **kwargs: Any) -> Response:

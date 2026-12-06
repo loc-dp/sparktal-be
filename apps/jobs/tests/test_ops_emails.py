@@ -24,7 +24,13 @@ pytestmark = pytest.mark.django_db
 ClientFor = Callable[[User], APIClient]
 Commit = Callable[..., Any]
 
-BRIEF = {"role_type": "new_position", "working_hours": "40h_mon_fri", "languages": ["en"]}
+BRIEF = {
+    "role_type": "new_position",
+    "working_hours": "40h_mon_fri",
+    "work_start": "08:30",
+    "work_end": "17:30",
+    "languages": ["en"],
+}
 
 
 def _draft(world: TeamWorld, **fields: Any) -> Job:

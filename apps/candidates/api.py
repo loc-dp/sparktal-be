@@ -59,6 +59,7 @@ from apps.jobs.access import (
     jobs_open_to,
 )
 from apps.jobs.models import Job, JobStatus
+from apps.notifications.emitters import emit_duplicate, emit_new_cv
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 from apps.recruiters.models import RecruiterProfile
 
@@ -171,6 +172,9 @@ class SubmissionCreateView(APIView):
         try:
             with transaction.atomic():
                 application.save()
+                emit_new_cv(application)
+                if application.is_duplicate:
+                    emit_duplicate(application)
         except IntegrityError:
             return Response({"detail": ALREADY_SUBMITTED}, status=status.HTTP_409_CONFLICT)
         return Response(
@@ -319,7 +323,9 @@ class JobApplicationListView(ListAPIView[Application]):
 
     def get_queryset(self) -> QuerySet[Application]:
         job = job_or_404(self.request, self.kwargs["job_id"])
-        queryset = Application.objects.filter(job=job).select_related("candidate", "recruiter")
+        queryset = Application.objects.filter(job=job).select_related(
+            "candidate", "recruiter", "duplicate_of__job", "duplicate_of__recruiter"
+        )
 
         stage = self.request.query_params.get("stage")
         if stage:

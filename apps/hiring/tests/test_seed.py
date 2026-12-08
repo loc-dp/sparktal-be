@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from django.core import mail
 from django.core.management import call_command
@@ -26,6 +28,15 @@ def test_seed_adds_hiring_activity_to_the_backend_job() -> None:
     assert approval.requested_by is not None
     assert approval.requested_by.email == "maianh.tran@velapay.vn"
     assert approval.approver.email == "khoa.nguyen@velapay.vn"
+
+
+def test_seeded_offers_expire_in_four_days_and_rejections_have_a_code() -> None:
+    call_command("seed_demo", force=True)
+    offers = Application.objects.filter(stage="offer")
+    assert offers.exists()
+    assert {app.offer_expires_on for app in offers} == {timezone.localdate() + timedelta(days=4)}
+    rejected = Application.objects.filter(stage="rejected")
+    assert {app.rejected_reason_code for app in rejected} == {"experience"}
 
 
 def test_the_seeded_approver_can_see_the_job() -> None:

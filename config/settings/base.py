@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "apps.exports",
     "apps.chat",
     "apps.hiring",
+    "apps.notifications",
     "apps.ops",
 ]
 
@@ -199,6 +200,15 @@ CELERY_BEAT_SCHEDULE = {
         "task": "jobs.purge_stale_jd_parses",
         "schedule": crontab(minute=47),
     },
+    # Daily at 07:00 Asia/Ho_Chi_Minh (CELERY_TIMEZONE).
+    "scan-offer-expiring": {
+        "task": "notifications.scan_offer_expiring",
+        "schedule": crontab(hour=7, minute=0),
+    },
+    "scan-guarantee-ending": {
+        "task": "notifications.scan_guarantee_ending",
+        "schedule": crontab(hour=7, minute=0),
+    },
 }
 
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
@@ -280,6 +290,12 @@ SPECTACULAR_SETTINGS = {
         "PlacementStatusEnum": "apps.hiring.placements.PlacementStatus.choices",
         "PayoutStatusEnum": "apps.hiring.placements.PayoutStatus.choices",
         "PlacementOutcomeEnum": "apps.hiring.models.PlacementOutcome.choices",
+        "LeaveReasonEnum": "apps.hiring.models.LeaveReason.choices",
+        "RejectReasonEnum": "apps.candidates.models.RejectReason.choices",
+        "StageEntryKindEnum": "apps.hiring.history.StageEntryKind.choices",
+        "QueueKindEnum": "apps.hiring.queues.QUEUE_KINDS",
+        "QueueGroupEnum": "apps.hiring.queues.QUEUE_GROUPS",
+        "NotificationKindEnum": "apps.notifications.kinds.NotificationKind.choices",
     },
     "SWAGGER_UI_DIST": "SIDECAR",
     "SWAGGER_UI_FAVICON_HREF": "SIDECAR",

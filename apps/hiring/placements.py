@@ -12,13 +12,14 @@ from uuid import UUID
 
 from django.db import models, transaction
 from django.db.models import DateField, ExpressionWrapper, F, Q, QuerySet
+from django.db.models.functions import Cast
 from django.db.models.lookups import GreaterThan, LessThanOrEqual
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application
 from apps.hiring.emails import notify_recruiter_outcome, notify_recruiter_paid
-from apps.hiring.models import Placement, PlacementOutcome
+from apps.hiring.models import LeaveReason, Placement, PlacementOutcome
 
 START_DATE_RANGE = "Pick a start date within the last 90 days or the next year."
 # Changing the date of someone who has not started: never in the past.
@@ -67,6 +68,12 @@ def guarantee_ends_on(placement: Placement) -> date:
     return placement.start_date + timedelta(days=placement.guarantee_days)
 
 
+def days_left(ends_on: date, today: date) -> int:
+    """Whole days from `today` to `ends_on`, never below zero: the one count the hires screen,
+    the notifications and the jobs list share."""
+    return max(0, (ends_on - today).days)
+
+
 def placement_state(placement: Placement, today: date) -> PlacementState:
     ends_on = guarantee_ends_on(placement)
     if placement.outcome:
@@ -85,7 +92,7 @@ def placement_state(placement: Placement, today: date) -> PlacementState:
         payout = PayoutStatus.DUE
     else:
         payout = PayoutStatus.NOT_DUE
-    return PlacementState(status, payout, ends_on, max(0, (ends_on - today).days))
+    return PlacementState(status, payout, ends_on, days_left(ends_on, today))
 
 
 def check_start_date(start_date: date, today: date) -> None:
@@ -134,8 +141,12 @@ def report_outcome(
     ended_on: date | None,
     note: str,
     today: date,
+    leave_reason: str = "",
 ) -> Placement:
-    """The candidate never came (`no_show`) or left during the guarantee (`left`)."""
+    """The candidate never came (`no_show`) or left during the guarantee (`left`).
+
+    A leave says why (`leave_reason`); the note is required only for the reason `other`.
+    """
     if outcome not in PlacementOutcome.values:
         raise ValueError(f"outcome must be one of {PlacementOutcome.values}")
     with transaction.atomic():
@@ -144,21 +155,34 @@ def report_outcome(
             if current.outcome or today > current.start_date:
                 raise PlacementConflict(NO_SHOW_WINDOW)
             ended_on = current.start_date
+            leave_reason = ""
         else:
             status = placement_state(current, today).status
             if status != PlacementStatus.IN_GUARANTEE:
                 raise PlacementConflict(LEFT_WINDOW)
             if ended_on is None or not current.start_date <= ended_on <= today:
                 raise PlacementConflict(LEFT_WINDOW)
-            if not note or len(note) > OUTCOME_NOTE_MAX_LENGTH:
-                raise ValueError("a leave needs a note of up to 1000 characters")
+            if leave_reason not in LeaveReason.values:
+                raise ValueError(f"leave_reason must be one of {LeaveReason.values}")
+            if (leave_reason == LeaveReason.OTHER and not note) or (
+                len(note) > OUTCOME_NOTE_MAX_LENGTH
+            ):
+                raise ValueError("a leave for another reason needs a note of up to 1000 characters")
         current.outcome = outcome
+        current.leave_reason = leave_reason
         current.ended_on = ended_on
         current.outcome_note = note
         current.reported_by = user
         current.reported_at = timezone.now()
         current.save(
-            update_fields=["outcome", "ended_on", "outcome_note", "reported_by", "reported_at"]
+            update_fields=[
+                "outcome",
+                "leave_reason",
+                "ended_on",
+                "outcome_note",
+                "reported_by",
+                "reported_at",
+            ]
         )
     notify_recruiter_outcome(current)
     return current
@@ -189,8 +213,13 @@ def with_ends_on(placements: QuerySet[Placement]) -> QuerySet[Placement]:
     """Annotate `ends_on`: `guarantee_ends_on` in SQL, the first day after the guarantee."""
     if "ends_on" in placements.query.annotations:
         return placements
-    ends_on = ExpressionWrapper(
-        F("start_date") + F("guarantee_days") * timedelta(days=1), output_field=DateField()
+    # The cast matters: Postgres adds an interval to a date as a timestamp, which Django would
+    # then hand back as a datetime.
+    ends_on = Cast(
+        ExpressionWrapper(
+            F("start_date") + F("guarantee_days") * timedelta(days=1), output_field=DateField()
+        ),
+        DateField(),
     )
     return placements.annotate(ends_on=ends_on)
 

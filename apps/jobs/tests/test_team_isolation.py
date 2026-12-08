@@ -71,6 +71,7 @@ JOB_SURFACES = [
     # applicants, and the pipeline board (the same list, filtered by stage)
     ("get", "/api/v1/jobs/{job}/applications"),
     ("get", "/api/v1/jobs/{job}/applications?stage=new"),
+    ("get", "/api/v1/jobs/{job}/pipeline"),
     # candidate detail
     ("get", "/api/v1/applications/{application}"),
     ("get", "/api/v1/applications/{application}/cv"),

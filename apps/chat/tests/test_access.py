@@ -323,7 +323,7 @@ def test_audience_query_count_is_constant(
 
     def audience_size() -> int:
         thread = Channel.objects.get(pk=world.application_a.channel.pk)
-        with django_assert_max_num_queries(4):
+        with django_assert_max_num_queries(5):  # one of them finds the ops people who joined
             return len(channel_audience(thread))
 
     few = audience_size()

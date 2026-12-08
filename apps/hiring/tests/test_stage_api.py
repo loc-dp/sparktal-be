@@ -102,14 +102,16 @@ def test_offer_from_new_is_409(ta_client: Any, application: Any) -> None:
     assert post(ta_client, application, "offer").status_code == 409
 
 
-def test_archive_needs_a_reason(ta_client: Any, application: Any) -> None:
-    response = post(ta_client, application, "archive", {"reason": "   "})
+def test_archive_needs_a_reason_for_other(ta_client: Any, application: Any) -> None:
+    response = post(ta_client, application, "archive", {"reason_code": "other", "reason": "   "})
     assert response.status_code == 400
     assert response.json()["reason"] == ["Say why you are archiving this candidate."]
 
 
 def test_archive_stores_the_reason(ta_client: Any, application: Any) -> None:
-    body = post(ta_client, application, "archive", {"reason": "Took another offer"}).json()
+    body = post(
+        ta_client, application, "archive", {"reason_code": "other", "reason": "Took another offer"}
+    ).json()
     assert (body["stage"], body["rejected_reason"], body["actions"]) == (
         "rejected",
         "Took another offer",
@@ -117,14 +119,19 @@ def test_archive_stores_the_reason(ta_client: Any, application: Any) -> None:
     )
 
 
-@pytest.mark.parametrize("action", ["move-forward", "offer", "hire", "archive", "interviews"])
+@pytest.mark.parametrize(
+    "action",
+    ["move-forward", "offer", "hire", "archive", "interviews", "duplicate-review", "revert"],
+)
 @pytest.mark.parametrize("who", ["company_hm", "other_company_admin", "recruiter_user"])
 def test_commands_are_404_outside_the_job(
     action: str, who: str, request: pytest.FixtureRequest, client_for: Any, application: Any
 ) -> None:
     client = client_for(request.getfixturevalue(who))
     response = client.post(
-        f"/api/v1/applications/{application.pk}/{action}", {"reason": "x", **SLOT}, format="json"
+        f"/api/v1/applications/{application.pk}/{action}",
+        {"reason_code": "other", "reason": "x", **SLOT},
+        format="json",
     )
     assert response.status_code == 404
     application.refresh_from_db()

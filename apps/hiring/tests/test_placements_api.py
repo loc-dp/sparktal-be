@@ -50,6 +50,7 @@ COMPANY_FIELDS = {
     "days_left",
     "status",
     "outcome",
+    "leave_reason",
     "ended_on",
     "outcome_note",
     "can_change_start_date",
@@ -278,20 +279,30 @@ def test_report_left_needs_date_and_note(
     left_on = today() - timedelta(days=4)
 
     no_date = client.post(
-        url(placement, "/report"), {"outcome": "left", "note": "Quit"}, format="json"
+        url(placement, "/report"),
+        {"outcome": "left", "leave_reason": "resigned", "note": "Quit"},
+        format="json",
     )
     no_note = client.post(
-        url(placement, "/report"), {"outcome": "left", "ended_on": str(left_on)}, format="json"
+        url(placement, "/report"),
+        {"outcome": "left", "leave_reason": "other", "ended_on": str(left_on)},
+        format="json",
     )
     too_long = client.post(
         url(placement, "/report"),
-        {"outcome": "left", "ended_on": str(left_on), "note": "x" * 1001},
+        {
+            "outcome": "left",
+            "leave_reason": "resigned",
+            "ended_on": str(left_on),
+            "note": "x" * 1001,
+        },
         format="json",
     )
     before_start = client.post(
         url(placement, "/report"),
         {
             "outcome": "left",
+            "leave_reason": "resigned",
             "ended_on": str(placement.start_date - timedelta(days=1)),
             "note": "Quit",
         },
@@ -299,12 +310,22 @@ def test_report_left_needs_date_and_note(
     )
     in_the_future = client.post(
         url(placement, "/report"),
-        {"outcome": "left", "ended_on": str(today() + timedelta(days=1)), "note": "Quit"},
+        {
+            "outcome": "left",
+            "leave_reason": "resigned",
+            "ended_on": str(today() + timedelta(days=1)),
+            "note": "Quit",
+        },
         format="json",
     )
     ok = client.post(
         url(placement, "/report"),
-        {"outcome": "left", "ended_on": str(left_on), "note": "Took another offer"},
+        {
+            "outcome": "left",
+            "leave_reason": "resigned",
+            "ended_on": str(left_on),
+            "note": "Took another offer",
+        },
         format="json",
     )
 
@@ -331,7 +352,7 @@ def test_report_left_only_during_the_guarantee(
     client = client_for(team_world.admin)
     starting = placement_on(team_world.job_a, days_from_today=3)
     passed = placement_on(team_world.job_a, days_from_today=-90)
-    body = {"outcome": "left", "ended_on": str(today()), "note": "Quit"}
+    body = {"outcome": "left", "leave_reason": "other", "ended_on": str(today()), "note": "Quit"}
 
     for placement in (starting, passed):
         response = client.post(url(placement, "/report"), body, format="json")
@@ -358,7 +379,12 @@ def test_report_twice_conflicts(
     client = client_for(team_world.admin)
     no_show = placement_on(team_world.job_a, days_from_today=0)
     left = placement_on(team_world.job_a, days_from_today=-10)
-    left_body = {"outcome": "left", "ended_on": str(today() - timedelta(days=2)), "note": "Quit"}
+    left_body = {
+        "outcome": "left",
+        "leave_reason": "other",
+        "ended_on": str(today() - timedelta(days=2)),
+        "note": "Quit",
+    }
     assert (
         client.post(url(no_show, "/report"), {"outcome": "no_show"}, format="json").status_code
         == 200

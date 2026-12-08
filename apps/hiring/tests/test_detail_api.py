@@ -78,5 +78,25 @@ def test_history_lists_each_stage_once(application: Any) -> None:
     application.move_to(Stage.SCREEN)
     entries = stage_history(application)
     assert [entry["stage"] for entry in entries] == ["new", "screen"]
+    assert [entry["kind"] for entry in entries] == ["move", "move"]
     assert entries[-1]["at"] == application.stage_changed_at
     assert entries[-1]["by"] is None
+
+
+def test_history_keeps_a_revert_as_its_own_entry(application: Any) -> None:
+    application.move_to(Stage.SCREEN)
+    application._change_reason = "revert"
+    application.move_to(Stage.NEW)
+    # Even a revert that lands on the stage before it is never folded into that entry.
+    application._change_reason = "revert"
+    application.save()
+    del application._change_reason
+    application.motivation = "Edited after the undo"
+    application.save()
+    entries = stage_history(application)
+    assert [(entry["stage"], entry["kind"]) for entry in entries] == [
+        ("new", "move"),
+        ("screen", "move"),
+        ("new", "revert"),
+        ("new", "revert"),
+    ]

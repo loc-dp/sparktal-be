@@ -78,6 +78,8 @@ class Message(models.Model):
     attachment_size = models.PositiveIntegerField(default=0)
     quote_source = models.CharField(max_length=120, blank=True)
     quote_text = models.CharField(max_length=1000, blank=True)
+    # Company people the author @-mentioned; each is told by a `mention` notification.
+    mentions = models.ManyToManyField(User, blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

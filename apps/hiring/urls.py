@@ -7,13 +7,16 @@ from apps.hiring.api import (
     ApproversView,
     ArchiveView,
     CompanyPlacementListView,
+    CompanyQueueView,
     CvInlineView,
     CvTextView,
     DiscussionView,
+    DuplicateReviewView,
     FeedbackListView,
     HireView,
     InterviewCreateView,
     InterviewFeedbackView,
+    JobPipelineView,
     MoveForwardView,
     NoteDetailView,
     NotesView,
@@ -21,10 +24,20 @@ from apps.hiring.api import (
     PlacementDetailView,
     PlacementReportView,
     RecruiterPlacementListView,
+    RevertView,
+    ReviewQueueCountView,
+    ReviewQueueView,
     WaitingApprovalsView,
 )
 
 urlpatterns = [
+    path("applications/review-queue", ReviewQueueView.as_view(), name="application-review-queue"),
+    path(
+        "applications/review-queue/count",
+        ReviewQueueCountView.as_view(),
+        name="application-review-queue-count",
+    ),
+    path("company/queue", CompanyQueueView.as_view(), name="company-queue"),
     path("applications/<uuid:pk>", ApplicationDetailView.as_view(), name="application-detail"),
     path(
         "applications/<uuid:pk>/move-forward",
@@ -39,6 +52,12 @@ urlpatterns = [
     path("applications/<uuid:pk>/offer", OfferView.as_view(), name="application-offer"),
     path("applications/<uuid:pk>/hire", HireView.as_view(), name="application-hire"),
     path("applications/<uuid:pk>/archive", ArchiveView.as_view(), name="application-archive"),
+    path(
+        "applications/<uuid:pk>/duplicate-review",
+        DuplicateReviewView.as_view(),
+        name="application-duplicate-review",
+    ),
+    path("applications/<uuid:pk>/revert", RevertView.as_view(), name="application-revert"),
     path("applications/<uuid:pk>/approvers", ApproversView.as_view(), name="application-approvers"),
     path(
         "applications/<uuid:pk>/approval-requests",
@@ -66,6 +85,7 @@ urlpatterns = [
     path("applications/<uuid:pk>/messages", DiscussionView.as_view(), name="application-messages"),
     path("applications/<uuid:pk>/cv/inline", CvInlineView.as_view(), name="application-cv-inline"),
     path("applications/<uuid:pk>/cv/text", CvTextView.as_view(), name="application-cv-text"),
+    path("jobs/<uuid:pk>/pipeline", JobPipelineView.as_view(), name="job-pipeline"),
     path("company/placements", CompanyPlacementListView.as_view(), name="company-placements"),
     path("placements/<uuid:pk>", PlacementDetailView.as_view(), name="placement-detail"),
     path("placements/<uuid:pk>/report", PlacementReportView.as_view(), name="placement-report"),

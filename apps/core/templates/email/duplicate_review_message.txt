@@ -1,0 +1,9 @@
+{% extends "email/base.txt" %}{% block content %}
+{{ company_name }} asked Sparktal to check a duplicate again: {{ candidate_name }} for "{{ job_title }}".
+
+Sent by {{ sent_by }}{% if first_sent_by %}, first sent by {{ first_sent_by }}{% endif %}.{% if requested_by %}
+Requested by {{ requested_by }}.{% endif %}
+
+Open the job:
+{{ job_url }}
+{% endblock %}

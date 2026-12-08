@@ -3,6 +3,8 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -170,5 +172,35 @@ def test_list_query_count_is_flat(
 ) -> None:
     client = client_for(company_ta)  # logging in costs queries of its own
 
-    with django_assert_max_num_queries(6):
+    # The page, its count, the teams, and the current assignments of the page's jobs, plus the five
+    # lookups behind `needs_you` (once per request, not per row).
+    with django_assert_max_num_queries(12):
         client.get(URL, {"status": "active"})
+
+
+@pytest.mark.parametrize("ordering", ["-attention", "attention,-days_open", "title", None])
+def test_every_ordering_ends_on_a_unique_key(
+    client_for: ClientFor, company: Company, company_ta: User, ordering: str | None
+) -> None:
+    """Rows that tie on the requested keys keep one order, so pages never repeat or skip one."""
+    made = [
+        JobFactory(company=company, created_by=company_ta, title="Same Title") for _ in range(7)
+    ]
+    from apps.jobs.models import Job
+
+    Job.objects.filter(pk__in=[job.pk for job in made]).update(created_at=timezone.now())
+    client = client_for(company_ta)
+    params = {"page_size": 3, **({"ordering": ordering} if ordering else {})}
+
+    with CaptureQueriesContext(connection) as queries:
+        client.get(URL, params)
+    page_sql = next(q["sql"] for q in queries if q["sql"].rstrip().endswith("LIMIT 3"))
+    order_by = page_sql.rsplit("ORDER BY", 1)[-1].rsplit("LIMIT", 1)[0].strip()
+    assert order_by.endswith('"jobs_job"."id" ASC'), order_by
+
+    seen = [
+        row["id"]
+        for page in (1, 2, 3)
+        for row in client.get(URL, {**params, "page": page}).json()["results"]
+    ]
+    assert sorted(seen) == sorted(str(job.pk) for job in made)

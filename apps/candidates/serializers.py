@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any, ClassVar
 
@@ -9,6 +10,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
@@ -20,8 +22,10 @@ from apps.candidates.models import (
     CvParse,
     CvParseReader,
     CvParseStatus,
+    Stage,
 )
 from apps.candidates.parsing import MAX_YEARS
+from apps.hiring.duplicates import duplicate_owner
 from apps.recruiters.models import RecruiterProfile
 
 
@@ -37,9 +41,25 @@ class ApplicationRecruiterSerializer(serializers.Serializer[object]):
     nickname = serializers.CharField(read_only=True)
 
 
+class DuplicateOwnerSerializer(serializers.Serializer[object]):
+    """Who submitted the candidate first. Company users only: recruiters never get this."""
+
+    recruiter_nickname = serializers.CharField(read_only=True)
+    owned_until = serializers.DateField(read_only=True)
+    first_submitted_at = serializers.DateTimeField(read_only=True)
+    stage = serializers.ChoiceField(choices=Stage.choices, read_only=True, allow_null=True)
+
+
+def duplicate_owner_of(application: Application, context: Mapping[str, Any]) -> Any:
+    """The `duplicate_owner` field of a company serializer, for the requesting user."""
+    owner = duplicate_owner(application, context["request"].user)
+    return None if owner is None else DuplicateOwnerSerializer(owner).data
+
+
 class ApplicationListSerializer(serializers.ModelSerializer[Application]):
     candidate = ApplicationCandidateSerializer(read_only=True)
     recruiter = ApplicationRecruiterSerializer(read_only=True)
+    duplicate_owner = serializers.SerializerMethodField()
 
     class Meta:
         model = Application
@@ -52,8 +72,16 @@ class ApplicationListSerializer(serializers.ModelSerializer[Application]):
             "stage_changed_at",
             "is_duplicate",
             "cv_filename",
+            "rejected_reason_code",
+            "offer_expires_on",
+            "duplicate_owner",
+            "duplicate_review_requested_at",
         )
         read_only_fields = fields
+
+    @extend_schema_field(DuplicateOwnerSerializer(allow_null=True))
+    def get_duplicate_owner(self, application: Application) -> Any:
+        return duplicate_owner_of(application, self.context)
 
 
 class PoolJobSerializer(serializers.Serializer[object]):

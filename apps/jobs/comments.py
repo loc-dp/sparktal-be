@@ -20,6 +20,7 @@ from apps.accounts.models import User, UserKind
 from apps.jobs.access import can_change_job, can_view_job, is_assigned, jobs_open_to
 from apps.jobs.models import Job, JobComment, JobStatus
 from apps.jobs.notifications import notify_comment_posted
+from apps.notifications.emitters import emit_answer, emit_question
 from apps.recruiters.access import approved_recruiter
 
 COMMENT_MAX_LENGTH = 2000
@@ -134,6 +135,12 @@ def add_comment(
         job=job, author=author, from_recruiter=from_recruiter, parent=parent, body=body
     )
     transaction.on_commit(lambda: notify_comment_posted(comment))
+    if from_recruiter and parent is None:
+        emit_question(comment)
+    elif not from_recruiter and parent is not None and parent.from_recruiter:
+        # Only an answer to a headhunter's question tells headhunters; a reply under the
+        # company's own announcement is no answer.
+        emit_answer(comment)
     return comment
 
 
@@ -162,15 +169,22 @@ def hide_comment(comment: JobComment, user: User) -> None:
     comment.save(update_fields=["hidden_at", "hidden_by"])
 
 
-def unanswered_counts(jobs: QuerySet[Job]) -> dict[UUID, int]:
-    """Per job, the headhunters' top-level comments still shown that nobody on the company
-    side has answered with a reply still shown; only jobs with any are keys."""
+def all_unanswered_comments() -> QuerySet[JobComment]:
+    """`unanswered_comments` over every job, for a caller that narrows the jobs itself (a
+    subquery on the outer job's `pk`)."""
     company_answer = JobComment.objects.filter(VISIBLE, parent=OuterRef("pk"), from_recruiter=False)
-    rows = (
-        JobComment.objects.filter(VISIBLE, job__in=jobs, parent__isnull=True, from_recruiter=True)
-        .filter(~Exists(company_answer))
-        .order_by()
-        .values("job_id")
-        .annotate(total=Count("pk"))
+    return JobComment.objects.filter(VISIBLE, parent__isnull=True, from_recruiter=True).filter(
+        ~Exists(company_answer)
     )
+
+
+def unanswered_comments(jobs: QuerySet[Job]) -> QuerySet[JobComment]:
+    """The headhunters' top-level comments on `jobs` still shown that nobody on the company
+    side has answered with a reply still shown."""
+    return all_unanswered_comments().filter(job__in=jobs)
+
+
+def unanswered_counts(jobs: QuerySet[Job]) -> dict[UUID, int]:
+    """Per job, how many `unanswered_comments` it has; only jobs with any are keys."""
+    rows = unanswered_comments(jobs).order_by().values("job_id").annotate(total=Count("pk"))
     return {row["job_id"]: row["total"] for row in rows}

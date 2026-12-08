@@ -42,7 +42,7 @@ def test_recruiter_sees_progress_on_their_submission(
 def test_recruiter_sees_why_the_candidate_was_archived(
     client_for: Any, recruiter_user: Any, application: Any
 ) -> None:
-    archive(application, "Took another offer")
+    archive(application, "other", "Took another offer")
     body = read(client_for, recruiter_user, application)
     assert (body["stage"], body["rejected_reason"]) == ("rejected", "Took another offer")
 

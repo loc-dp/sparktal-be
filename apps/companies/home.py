@@ -1,15 +1,31 @@
+from datetime import date
 from typing import Any
 
-from django.db.models import Count, F, Q
+from django.db.models import Count, F
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
-from apps.candidates.stages import STAGE_ORDER
+from apps.candidates.stages import STAGE_ORDER, waiting_new
+from apps.hiring.queues import (
+    guarantee_focus,
+    job_stage_counts,
+    jobs_needing_you,
+    partner_counts,
+    recruiter_roster,
+    stage_notes,
+)
 from apps.jobs.access import job_permissions, jobs_visible_to
 from apps.jobs.comments import unanswered_counts
-from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobChangeRequest, JobStatus
+from apps.jobs.models import (
+    ChangeKind,
+    ChangeStatus,
+    Job,
+    JobChangeRequest,
+    JobStatus,
+)
 from apps.jobs.proposals import change_requests_visible_to, is_admin
-from apps.jobs.queries import annotate_job_metrics
+from apps.jobs.queries import annotate_guarantee, annotate_job_metrics, guarantee_of
 
 MAX_ACTIONS = 5
 PIPELINE_STAGES = [*STAGE_ORDER, Stage.REJECTED]
@@ -32,8 +48,10 @@ def job_counts(user: User) -> dict[str, int]:
 
 def pipeline_counts(user: User) -> dict[str, int]:
     counts: dict[str, int] = {str(stage): 0 for stage in PIPELINE_STAGES}
+    # "new" leaves out a duplicate under Sparktal review (ruling R24).
     rows = (
         Application.objects.filter(job__in=jobs_visible_to(user))
+        .exclude(stage=Stage.NEW, duplicate_review_requested_at__isnull=False)
         .values("stage")
         .annotate(total=Count("id"))
     )
@@ -43,12 +61,16 @@ def pipeline_counts(user: User) -> dict[str, int]:
     return counts
 
 
-def active_jobs(user: User) -> list[dict[str, Any]]:
-    queryset = annotate_job_metrics(jobs_visible_to(user).filter(status=JobStatus.ACTIVE)).order_by(
-        F("new_count").desc(), F("cv_count").desc(), "title"
-    )
+def active_jobs(user: User, today: date) -> list[dict[str, Any]]:
+    queryset = annotate_guarantee(
+        annotate_job_metrics(jobs_visible_to(user).filter(status=JobStatus.ACTIVE)), today
+    ).order_by(F("new_count").desc(), F("cv_count").desc(), "title")
     # Counted from the plain visible set: `queryset` carries the metric annotations.
     unanswered = unanswered_counts(jobs_visible_to(user).filter(status=JobStatus.ACTIVE))
+    jobs = list(queryset)
+    stages = job_stage_counts(job.pk for job in jobs)
+    partners = partner_counts(job.pk for job in jobs)
+    needing = jobs_needing_you(user, timezone.now())
     return [
         {
             "id": str(job.pk),
@@ -58,8 +80,12 @@ def active_jobs(user: User) -> list[dict[str, Any]]:
             "cv_count": getattr(job, "cv_count", 0) or 0,
             "new_count": getattr(job, "new_count", 0) or 0,
             "unanswered_questions": unanswered.get(job.pk, 0),
+            "stage_counts": stages[job.pk],
+            "recruiter_count": partners.get(job.pk, 0),
+            "needs_you": job.pk in needing,
+            "guarantee": guarantee_of(job, today),
         }
-        for job in queryset
+        for job in jobs
     ]
 
 
@@ -121,7 +147,7 @@ def actions(user: User) -> list[dict[str, Any]]:
     ]
     busy = (
         visible.filter(status=JobStatus.ACTIVE)
-        .annotate(new_count=Count("applications", filter=Q(applications__stage=Stage.NEW)))
+        .annotate(new_count=Count("applications", filter=waiting_new("applications__")))
         .filter(new_count__gt=0)
         .order_by(F("new_count").desc(), "title")
     )
@@ -137,10 +163,15 @@ def actions(user: User) -> list[dict[str, Any]]:
     return [*submitted, *changes, *waiting, *reviews][:MAX_ACTIONS]
 
 
-def home_payload(user: User) -> dict[str, Any]:
+def home_payload(user: User, today: date | None = None) -> dict[str, Any]:
+    today = today or timezone.localdate()
+    visible = jobs_visible_to(user)
     return {
         "jobs": job_counts(user),
         "pipeline": pipeline_counts(user),
-        "active_jobs": active_jobs(user),
+        "stage_notes": stage_notes(visible, today),
+        "recruiters": recruiter_roster(visible),
+        "guarantee_focus": guarantee_focus(visible, today),
+        "active_jobs": active_jobs(user, today),
         "actions": actions(user),
     }

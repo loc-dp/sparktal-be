@@ -164,3 +164,15 @@ def test_first_discussion_message_lists_the_thread_for_both_sides(
     assert [row["id"] for row in other_rows] == [thread]
     assert author_rows[0]["unread_count"] == 0
     assert other_rows[0]["unread_count"] == 1
+
+
+def test_a_failed_mention_set_leaves_no_message_behind(
+    application: Any, company_ta: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(message: Message) -> None:
+        raise RuntimeError("mentions failed")
+
+    monkeypatch.setattr(Message, "mentions", property(broken))
+    with pytest.raises(RuntimeError):
+        discussion.post_message(application, author=company_ta, body="Hi", mentions=[company_ta])
+    assert not Message.objects.filter(body="Hi").exists()

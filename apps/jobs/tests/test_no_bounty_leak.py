@@ -37,6 +37,7 @@ COMPANY_GETS = [
     "/api/v1/jobs/{job}/change-requests",
     "/api/v1/company/change-requests",
     "/api/v1/jobs/{job}/applications",
+    "/api/v1/jobs/{job}/pipeline",
     "/api/v1/applications/{application}",
     "/api/v1/company/placements",
     "/api/v1/company/talent-pool",

@@ -7,16 +7,27 @@ from rest_framework import serializers
 
 from apps.accounts.models import User, UserKind
 from apps.chat.attachments import validate_attachment
+from apps.chat.mentions import resolve_mentions
 from apps.chat.models import BODY_MAX_LENGTH, Channel, Message, MessageKind
+from apps.companies.models import CompanyRole
+
+MAX_MENTIONS = 50
 
 EMPTY_MESSAGE = "Type a message or attach a file."
 # The attribute the channel list prefetches the newest message of each channel into.
 LATEST_MESSAGE = "latest_message"
 
 
+OPS_NAME = "Sparktal Ops"
+
+
 def display_name(user: User | None) -> str:
+    """How a person is named in chat. A headhunter is their nickname, and ops is "Sparktal Ops"
+    to everyone, so no staff member's own name leaves the building."""
     if user is None:
         return "System"
+    if user.kind == UserKind.STAFF:
+        return OPS_NAME
     if user.kind == UserKind.RECRUITER:
         profile = getattr(user, "recruiter", None)
         return profile.nickname if profile is not None else "Recruiter"
@@ -86,10 +97,19 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         return f"/api/v1/chat/messages/{message.pk}/attachment"
 
 
+def mentions_field() -> serializers.ListField:
+    """User ids to @-mention; repeated in multipart. Checked by `resolve_mentions`."""
+    return serializers.ListField(
+        child=serializers.UUIDField(), required=False, write_only=True, max_length=MAX_MENTIONS
+    )
+
+
 class MessageCreateSerializer(serializers.ModelSerializer[Message]):
+    mentions = mentions_field()
+
     class Meta:
         model = Message
-        fields = ("body", "attachment", "quote_source", "quote_text")
+        fields = ("body", "attachment", "quote_source", "quote_text", "mentions")
         extra_kwargs: ClassVar[dict[str, dict[str, bool]]] = {
             "body": {"required": False, "allow_blank": True}
         }
@@ -113,11 +133,16 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if not attrs.get("body") and not attrs.get("attachment"):
             raise serializers.ValidationError({"body": [EMPTY_MESSAGE]})
+        channel: Channel = self.context["channel"]
+        attrs["mentions"] = resolve_mentions(
+            self.context["request"].user, channel.job, attrs.get("mentions", [])
+        )
         return attrs
 
     def create(self, validated_data: dict[str, Any]) -> Message:
         upload = validated_data.get("attachment")
-        return Message.objects.create(
+        mentions = validated_data.pop("mentions", [])
+        message = Message.objects.create(
             channel=self.context["channel"],
             application=self.context["channel"].application,
             author=self.context["request"].user,
@@ -126,6 +151,9 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
             attachment_size=getattr(upload, "size", 0) or 0,
             **validated_data,
         )
+        if mentions:
+            message.mentions.set(mentions)
+        return message
 
 
 class ChannelSerializer(serializers.ModelSerializer[Channel]):
@@ -139,6 +167,7 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
     recruiter = serializers.SerializerMethodField()
     last_message = serializers.SerializerMethodField()
     unread_count = serializers.IntegerField(read_only=True)
+    counterpart_read_at = serializers.DateTimeField(read_only=True, allow_null=True)
 
     class Meta:
         model = Channel
@@ -149,6 +178,7 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
             "company",
             "recruiter",
             "unread_count",
+            "counterpart_read_at",
             "last_message_at",
             "last_message",
         )
@@ -197,6 +227,8 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
 class MessagePageSerializer(serializers.Serializer[Any]):
     results = MessageSerializer(many=True)
     has_more = serializers.BooleanField()
+    # When the other side last opened the thread; null for ops, or when they never have.
+    counterpart_read_at = serializers.DateTimeField(allow_null=True)
 
 
 class DiscussionPageSerializer(MessagePageSerializer):
@@ -204,6 +236,16 @@ class DiscussionPageSerializer(MessagePageSerializer):
     mark it read and the chat page can link to it."""
 
     channel_id = serializers.UUIDField()
+
+
+class MentionableSerializer(serializers.Serializer[Any]):
+    """A company person a message may @-mention."""
+
+    id = serializers.UUIDField(read_only=True)
+    full_name = serializers.CharField(read_only=True)
+    role = serializers.ChoiceField(
+        source="membership.role", choices=CompanyRole.choices, read_only=True
+    )
 
 
 class ReadSerializer(serializers.Serializer[Any]):

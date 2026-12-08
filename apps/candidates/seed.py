@@ -433,6 +433,11 @@ def _application(
             "stage_changed_at": submitted + timedelta(days=1),
             "is_duplicate": duplicate,
             "rejected_reason": REJECTION_REASON if stage == Stage.REJECTED else "",
+            "rejected_reason_code": "experience" if stage == Stage.REJECTED else None,
+            # What the UI can set on a demo application goes back to unset on a re-seed.
+            "offer_expires_on": None,
+            "duplicate_review_requested_at": None,
+            "duplicate_review_requested_by": None,
             **assessment,
         },
     )

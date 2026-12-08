@@ -5,7 +5,9 @@
 {% block headline %}{% if no_show %}{{ candidate_name }} did not start.{% else %}{{ candidate_name }} left during the guarantee.{% endif %}{% endblock %}
 {% block lead %}{% if no_show %}{{ company_name }} reported that {{ candidate_name }} did not start as {{ job_title }}.{% else %}{{ company_name }} reported that {{ candidate_name }} left {{ job_title }} on {{ ended_on|date:"j M Y" }}.{% endif %} This placement will not be paid out.{% endblock %}
 {% block action %}{% include "email/_button.html" with url=earnings_url label="See your earnings" %}{% endblock %}
-{% block details %}{% if note %}
+{% block details %}{% if reason %}
+<p style="margin:0 0 8px 0;color:#52525B;">Reason: {{ reason }}</p>
+{% endif %}{% if note %}
 <p style="margin:0;color:#52525B;white-space:pre-line;">{{ note }}</p>
 {% endif %}{% endblock %}
 {% block footnote %}

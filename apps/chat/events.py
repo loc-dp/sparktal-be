@@ -25,15 +25,18 @@ def message_event(message: Message) -> dict[str, Any]:
     }
 
 
-def broadcast_message(message: Message) -> None:
+def push_to_user(user: User, payload: dict[str, Any]) -> None:
+    """Send `payload` to every socket `user` has open. It must already be JSON-safe."""
     layer = get_channel_layer()
     if layer is None:
         return
+    async_to_sync(layer.group_send)(group_name(user), {"type": "event.push", "payload": payload})
+
+
+def broadcast_message(message: Message) -> None:
     payload = message_event(message)
     for user in channel_audience(message.channel):
-        async_to_sync(layer.group_send)(
-            group_name(user), {"type": "event.push", "payload": payload}
-        )
+        push_to_user(user, payload)
 
 
 def close_sockets(user: User) -> None:

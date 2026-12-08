@@ -27,8 +27,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
-from apps.candidates.models import Application
+from apps.candidates.models import Application, Stage
 from apps.chat.api import MESSAGE_PAGE_PARAMETERS, message_page
+from apps.chat.mentions import resolve_mentions
 from apps.chat.serializers import DiscussionPageSerializer, MessageSerializer
 from apps.chat.signals import ensure_candidate_channel
 from apps.companies.access import membership_of
@@ -41,15 +42,17 @@ from apps.hiring.access import (
     shared_application_or_404,
     teammates_who_can_view,
 )
+from apps.hiring.actions import revert_action
 from apps.hiring.cv import CvKind, cv_kind
 from apps.hiring.discussion import post_message
+from apps.hiring.duplicates import duplicate_owner, request_duplicate_review
 from apps.hiring.models import (
     ApprovalRequest,
-    ApprovalStatus,
     CandidateNote,
     Feedback,
     Interview,
     Placement,
+    StageAction,
 )
 from apps.hiring.placements import (
     ENDED,
@@ -61,6 +64,7 @@ from apps.hiring.placements import (
     placement_state,
     report_outcome,
 )
+from apps.hiring.queues import company_queue, review_count, review_queue, waiting_approvals
 from apps.hiring.serializers import (
     NOT_YOUR_NOTE,
     ONLY_APPROVER,
@@ -71,6 +75,7 @@ from apps.hiring.serializers import (
     ArchiveSerializer,
     CandidateNoteSerializer,
     CompanyPlacementSerializer,
+    CompanyQueueSerializer,
     CvTextSerializer,
     DiscussionMessageCreateSerializer,
     FeedbackSerializer,
@@ -78,14 +83,20 @@ from apps.hiring.serializers import (
     HireSerializer,
     InterviewCreateSerializer,
     NoteCreateSerializer,
+    OfferSerializer,
+    PipelineSerializer,
     PlacementReportSerializer,
     PlacementStartDateSerializer,
     RecruiterPlacementListSerializer,
+    RevertSerializer,
+    ReviewCountSerializer,
+    ReviewItemSerializer,
     TeammateSerializer,
     WaitingApprovalSerializer,
 )
 from apps.hiring.workflow import (
     STAGE_MOVED,
+    Action,
     StageConflict,
     archive,
     decide_approval,
@@ -94,8 +105,10 @@ from apps.hiring.workflow import (
     move_forward,
     request_approval,
     schedule_interview,
+    stage_actions,
 )
 from apps.jobs.access import can_view_job, jobs_visible_to
+from apps.jobs.models import Job, JobAssignment
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 
 
@@ -104,16 +117,21 @@ def acting_user(request: Request) -> User:
 
 
 def detail_response(
-    request: Request, application: Application, *, code: int = status.HTTP_200_OK
+    request: Request,
+    application: Application,
+    *,
+    code: int = status.HTTP_200_OK,
+    action: StageAction | None = None,
 ) -> Response:
+    """The fresh detail; `action` is the command it answers, whose id the undo toast needs."""
     fresh = (
         Application.objects.select_related(*DETAIL_HINTS, "placement")
         .prefetch_related("interviews")
         .get(pk=application.pk)
     )
-    return Response(
-        ApplicationDetailSerializer(fresh, context={"request": request}).data, status=code
-    )
+    action_id = action.pk if action is not None and action.revertible else None
+    context = {"request": request, "action_id": action_id}
+    return Response(ApplicationDetailSerializer(fresh, context=context).data, status=code)
 
 
 @extend_schema_view(
@@ -141,16 +159,17 @@ def conflicts_as_409() -> Iterator[None]:
 
 
 class StageCommandView(APIView):
-    """POST runs one stage command and answers with the fresh detail."""
+    """POST runs one stage command and answers with the fresh detail, plus the `action_id`
+    to undo it with when the command can be undone."""
 
-    def run(self, request: Request, application: Application) -> None:
+    def run(self, request: Request, application: Application) -> StageAction | None:
         raise NotImplementedError
 
     def post(self, request: Request, pk: Any) -> Response:
         application = company_application_or_404(acting_user(request), pk)
         with conflicts_as_409():
-            self.run(request, application)
-        return detail_response(request, application)
+            action = self.run(request, application)
+        return detail_response(request, application, action=action)
 
 
 def command_schema(operation_id: str, body: Any = None) -> Any:
@@ -166,33 +185,68 @@ def command_schema(operation_id: str, body: Any = None) -> Any:
 
 @command_schema("applications_move_forward_create")
 class MoveForwardView(StageCommandView):
-    def run(self, request: Request, application: Application) -> None:
-        move_forward(application)
+    def run(self, request: Request, application: Application) -> StageAction:
+        return move_forward(application, acting_user(request))
 
 
-@command_schema("applications_offer_create")
+@command_schema("applications_offer_create", OfferSerializer)
 class OfferView(StageCommandView):
-    def run(self, request: Request, application: Application) -> None:
-        make_offer(application)
+    def run(self, request: Request, application: Application) -> StageAction:
+        payload = OfferSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return make_offer(
+            application, payload.validated_data.get("expires_on"), acting_user(request)
+        )
 
 
 @command_schema("applications_hire_create", HireSerializer)
 class HireView(StageCommandView):
-    def run(self, request: Request, application: Application) -> None:
+    def run(self, request: Request, application: Application) -> StageAction:
         payload = HireSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         try:
-            mark_hired(application, payload.validated_data["start_date"])
+            return mark_hired(
+                application, payload.validated_data["start_date"], acting_user(request)
+            )
         except PlacementConflict as error:
             raise ValidationError({"start_date": [str(error)]}) from error
 
 
 @command_schema("applications_archive_create", ArchiveSerializer)
 class ArchiveView(StageCommandView):
-    def run(self, request: Request, application: Application) -> None:
+    def run(self, request: Request, application: Application) -> StageAction:
         payload = ArchiveSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        archive(application, payload.validated_data["reason"])
+        return archive(
+            application,
+            payload.validated_data["reason_code"],
+            payload.validated_data["reason"],
+            acting_user(request),
+        )
+
+
+@command_schema("applications_duplicate_review_create")
+class DuplicateReviewView(StageCommandView):
+    """Ask Sparktal to look at a duplicate again; it leaves the review queue."""
+
+    def run(self, request: Request, application: Application) -> None:
+        request_duplicate_review(application, acting_user(request))
+        return None
+
+
+@command_schema("applications_revert_create", RevertSerializer)
+class RevertView(StageCommandView):
+    """Undo the caller's own newest stage command, within 10 minutes."""
+
+    def run(self, request: Request, application: Application) -> None:
+        payload = RevertSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        action_id = payload.validated_data["action_id"]
+        # 404, like the application itself, for an id that is not one of this application's.
+        if not StageAction.objects.filter(pk=action_id, application=application).exists():
+            raise NotFound
+        revert_action(action_id, acting_user(request))
+        return None
 
 
 @extend_schema_view(
@@ -305,15 +359,8 @@ class WaitingApprovalsView(APIView):
 
     def get(self, request: Request) -> Response:
         user = acting_user(request)
-        # Only on jobs the approver still sees: one lost is stale (`workflow._approver_gone`).
-        waiting = (
-            ApprovalRequest.objects.filter(
-                approver=user,
-                status=ApprovalStatus.PENDING,
-                application__job__in=jobs_visible_to(user),
-            )
-            .select_related("application__job", "application__candidate", "requested_by")
-            .order_by("created_at")
+        waiting = waiting_approvals(user).select_related(
+            "application__job", "application__candidate", "requested_by"
         )
         return Response(WaitingApprovalSerializer(waiting, many=True).data)
 
@@ -430,7 +477,7 @@ class DiscussionView(APIView):
     def get(self, request: Request, pk: Any) -> Response:
         application = shared_application_or_404(acting_user(request), pk)
         channel, _ = ensure_candidate_channel(application)
-        page = message_page(request, channel.messages.all())
+        page = message_page(request, channel)
         return Response({**page, "channel_id": channel.pk})
 
     def post(self, request: Request, pk: Any) -> Response:
@@ -438,7 +485,12 @@ class DiscussionView(APIView):
         application = shared_application_or_404(user, pk)
         payload = DiscussionMessageCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        message = post_message(application, author=user, body=payload.validated_data["body"])
+        mentions = resolve_mentions(
+            user, application.job, payload.validated_data.get("mentions", [])
+        )
+        message = post_message(
+            application, author=user, body=payload.validated_data["body"], mentions=mentions
+        )
         return Response(
             MessageSerializer(message, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
@@ -598,6 +650,7 @@ class PlacementReportView(APIView):
                 payload.validated_data["ended_on"],
                 payload.validated_data["note"],
                 timezone.localdate(),
+                payload.validated_data.get("leave_reason", ""),
             )
         return placement_response(request, reported)
 
@@ -642,3 +695,172 @@ class RecruiterPlacementListView(APIView):
             context={"request": request, "today": today},
         )
         return Response(body.data)
+
+
+def company_member(request: Request) -> User:
+    user = acting_user(request)
+    if membership_of(user) is None:
+        raise NotFound("You are not a member of a company.")
+    return user
+
+
+REVIEW_ORDERINGS = {"submitted_at": "oldest", "-submitted_at": "newest"}
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["hiring"],
+        operation_id="applications_review_queue_list",
+        parameters=[
+            OpenApiParameter("job", OpenApiTypes.UUID),
+            OpenApiParameter(
+                "ordering", OpenApiTypes.STR, enum=list(REVIEW_ORDERINGS), default="submitted_at"
+            ),
+        ],
+        responses=ReviewItemSerializer(many=True),
+    )
+)
+class ReviewQueueView(APIView):
+    """Every new CV on the jobs the caller sees, as one deck: not paginated, at most 200."""
+
+    def get(self, request: Request) -> Response:
+        user = company_member(request)
+        params = request.query_params
+        ordering = params.get("ordering", "submitted_at")
+        if ordering not in REVIEW_ORDERINGS:
+            raise ValidationError({"ordering": [f"Unknown ordering '{ordering}'."]})
+        job = None
+        if wanted := params.get("job"):
+            try:
+                job_id = uuid.UUID(wanted)
+            except ValueError as error:
+                raise ValidationError({"job": ["Not a valid job id."]}) from error
+            job = get_object_or_404(jobs_visible_to(user), pk=job_id)
+        items = review_queue(user, job, REVIEW_ORDERINGS[ordering])
+        return Response(ReviewItemSerializer(items, many=True).data)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["hiring"],
+        operation_id="applications_review_queue_count_retrieve",
+        responses=ReviewCountSerializer,
+    )
+)
+class ReviewQueueCountView(APIView):
+    def get(self, request: Request) -> Response:
+        return Response({"count": review_count(company_member(request))})
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["hiring"],
+        operation_id="company_queue_retrieve",
+        responses=CompanyQueueSerializer,
+    )
+)
+class CompanyQueueView(APIView):
+    """What waits on the caller: new CVs, interviews to book, offers, questions, approvals."""
+
+    def get(self, request: Request) -> Response:
+        user = company_member(request)
+        rows = company_queue(user, timezone.localdate())
+        return Response(CompanyQueueSerializer({"rows": rows}).data)
+
+
+PIPELINE_CAP = 1000
+# The board has its own buttons for these two (ruling P5): rejecting happens in the deck, and
+# asking for approval on the candidate page.
+NOT_ON_THE_BOARD = frozenset({Action.ARCHIVE, Action.REQUEST_APPROVAL})
+
+
+def pipeline_payload(user: User, job: Job) -> dict[str, Any]:
+    """Every application of `job` and every headhunter on it, for the board (rulings P5, P6)."""
+    now = timezone.now()
+    applications = list(
+        Application.objects.filter(job=job)
+        .select_related("candidate", "recruiter", "duplicate_of__recruiter", "duplicate_of__job")
+        .order_by("-submitted_at", "-id")[:PIPELINE_CAP]
+    )
+    rounds = Interview.objects.filter(application__job=job)
+    has_rounds = set(rounds.values_list("application_id", flat=True))
+    upcoming = set(rounds.filter(starts_at__gte=now).values_list("application_id", flat=True))
+    visible_job_ids = set(jobs_visible_to(user).values_list("pk", flat=True))
+    # Only copies on jobs the caller sees: a hidden job's copy must not show on this card.
+    first_submissions = set(
+        Application.objects.filter(
+            duplicate_of__job=job, job__company_id=job.company_id, job_id__in=visible_job_ids
+        )
+        .values_list("duplicate_of_id", flat=True)
+        .distinct()
+    )
+    lanes = (
+        JobAssignment.objects.filter(job=job, left_at__isnull=True)
+        .select_related("recruiter")
+        .order_by("recruiter__nickname", "pk")
+    )
+    recruiters = [
+        {"id": lane.recruiter_id, "nickname": lane.recruiter.nickname, "current": True}
+        for lane in lanes
+    ]
+    # A card whose headhunter left the job (or never had an assignment) still needs its lane.
+    listed = {lane["id"] for lane in recruiters}
+    former = {
+        application.recruiter_id: application.recruiter.nickname
+        for application in applications
+        if application.recruiter_id not in listed
+    }
+    recruiters += [
+        {"id": recruiter_id, "nickname": nickname, "current": False}
+        for recruiter_id, nickname in sorted(former.items(), key=lambda item: (item[1], item[0]))
+    ]
+    return {
+        "recruiters": recruiters,
+        "applications": [
+            {
+                "id": application.pk,
+                "candidate": {"full_name": application.candidate.full_name},
+                "recruiter": {
+                    "id": application.recruiter_id,
+                    "nickname": application.recruiter.nickname,
+                },
+                "stage": application.stage,
+                "stage_changed_at": application.stage_changed_at,
+                "submitted_at": application.submitted_at,
+                "is_duplicate": application.is_duplicate,
+                "duplicate_owner": duplicate_owner(
+                    application, user, visible_job_ids=visible_job_ids
+                ),
+                "is_first_submitter": application.pk in first_submissions,
+                "duplicate_review_requested_at": application.duplicate_review_requested_at,
+                "rejected_reason_code": application.rejected_reason_code,
+                "rejected_reason": application.rejected_reason,
+                "offer_expires_on": (
+                    application.offer_expires_on if application.stage == Stage.OFFER else None
+                ),
+                "has_upcoming_interview": application.pk in upcoming,
+                "actions": [
+                    action
+                    for action in stage_actions(
+                        application.stage, has_rounds=application.pk in has_rounds
+                    )
+                    if action not in NOT_ON_THE_BOARD
+                ],
+            }
+            for application in applications
+        ],
+    }
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["hiring"], operation_id="jobs_pipeline_retrieve", responses=PipelineSerializer
+    )
+)
+class JobPipelineView(APIView):
+    """All of a job's applications at once, not paginated: at most 1000, newest first."""
+
+    def get(self, request: Request, pk: Any) -> Response:
+        user = acting_user(request)
+        job = get_object_or_404(jobs_visible_to(user), pk=pk)
+        return Response(PipelineSerializer(pipeline_payload(user, job)).data)

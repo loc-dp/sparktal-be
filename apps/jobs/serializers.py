@@ -13,10 +13,18 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.relations import PKOnlyObject
 
+from apps.candidates.models import RejectReason, Stage
 from apps.candidates.stages import STAGE_ORDER
 from apps.companies.access import company_of, lock_company, membership_of
 from apps.companies.models import Company, CompanyRole, Office
+from apps.companies.serializers import (
+    HomePipelineSerializer,
+    HomeStageNotesSerializer,
+    JobGuaranteeSerializer,
+)
 from apps.core.documents import validate_document
+from apps.hiring.queues import partner_counts
+from apps.hiring.serializers import QueueRowSerializer
 from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
 from apps.jobs.bounty import CommissionReadFields
 from apps.jobs.comments import COMMENT_MAX_LENGTH, author_name
@@ -43,6 +51,7 @@ from apps.jobs.models import (
     normalise_working_hours,
 )
 from apps.jobs.notifications import notify_ops_job_edited
+from apps.jobs.queries import guarantee_of, stage_count_name
 from apps.jobs.viewers import (
     creator_membership_id,
     set_job_audience,
@@ -189,6 +198,8 @@ class JobSerializer(serializers.ModelSerializer[Job]):
     viewers = JobViewersField(required=False)
     # So the form can lock the creator's row: they are always listed.
     creator_membership_id = serializers.SerializerMethodField()
+    # The headhunters on the job now, for the header chip.
+    recruiter_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Job
@@ -222,6 +233,7 @@ class JobSerializer(serializers.ModelSerializer[Job]):
             "guarantee_days",
             "can_edit",
             "permissions",
+            "recruiter_count",
         )
         read_only_fields = (
             "id",
@@ -235,6 +247,7 @@ class JobSerializer(serializers.ModelSerializer[Job]):
             "can_edit",
             "permissions",
             "creator_membership_id",
+            "recruiter_count",
         )
         extra_kwargs = {  # noqa: RUF012
             field: {"error_messages": _blank_message(field)} for field in REQUIRED_MESSAGES
@@ -265,6 +278,11 @@ class JobSerializer(serializers.ModelSerializer[Job]):
     @extend_schema_field(JobPermissionsSerializer)
     def get_permissions(self, job: Job) -> dict[str, bool]:
         return asdict(self._permissions(job))
+
+    def get_recruiter_count(self, job: Job) -> int:
+        # The detail view counts them in its query; a response after a transition does not.
+        counted: int | None = getattr(job, "recruiter_count", None)
+        return counted if counted is not None else partner_counts([job.pk]).get(job.pk, 0)
 
     @extend_schema_field(serializers.UUIDField(allow_null=True))
     def get_creator_membership_id(self, job: Job) -> str | None:
@@ -479,6 +497,11 @@ class PublicJobSerializer(serializers.ModelSerializer[Job]):
         }
 
 
+class RecruiterRefSerializer(serializers.Serializer[dict[str, object]]):
+    id = serializers.UUIDField()
+    nickname = serializers.CharField()
+
+
 class JobListItemSerializer(serializers.ModelSerializer[Job]):
     """The My jobs row: every number comes from `annotate_job_metrics`."""
 
@@ -491,6 +514,15 @@ class JobListItemSerializer(serializers.ModelSerializer[Job]):
     team_names = JobTeamNamesField()
     # Proposals the viewer may see on this job: an admin all, a requester their own, others 0.
     pending_changes = serializers.IntegerField(read_only=True)
+    # Questions the headhunters asked on a live job that nobody on the company side answered.
+    unanswered_questions = serializers.IntegerField(read_only=True)
+    # What the row asks of the company: new CVs plus those questions.
+    attention = serializers.IntegerField(read_only=True)
+    # The home page's signal: also interviews to book, offers and approvals waiting on the viewer.
+    needs_you = serializers.SerializerMethodField()
+    stage_counts = serializers.SerializerMethodField()
+    recruiters = serializers.SerializerMethodField()
+    guarantee = serializers.SerializerMethodField()
 
     class Meta:
         model = Job
@@ -511,7 +543,34 @@ class JobListItemSerializer(serializers.ModelSerializer[Job]):
             "days_open",
             "days_to_onboard",
             "pending_changes",
+            "unanswered_questions",
+            "attention",
+            "needs_you",
+            "stage_counts",
+            "recruiters",
+            "guarantee",
         )
+
+    @extend_schema_field(JobGuaranteeSerializer(allow_null=True))
+    def get_guarantee(self, job: Job) -> dict[str, Any] | None:
+        """The placement in its cam kết that ends soonest, from the list query's annotations."""
+        return guarantee_of(job, self.context.get("today") or timezone.localdate())
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_needs_you(self, job: Job) -> bool:
+        return job.pk in self.context.get("needing_you", ())
+
+    @extend_schema_field(HomePipelineSerializer)
+    def get_stage_counts(self, job: Job) -> dict[str, int]:
+        return {stage: getattr(job, stage_count_name(stage)) for stage in Stage.values}
+
+    @extend_schema_field(RecruiterRefSerializer(many=True))
+    def get_recruiters(self, job: Job) -> list[dict[str, Any]]:
+        # `JobListCreateView` prefetches the current assignments, nickname first.
+        return [
+            {"id": assignment.recruiter_id, "nickname": assignment.recruiter.nickname}
+            for assignment in job.current_assignments  # type: ignore[attr-defined]
+        ]
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_current_stage(self, job: Job) -> str | None:
@@ -551,13 +610,14 @@ class RejectionSerializer(serializers.Serializer[dict[str, object]]):
     id = serializers.UUIDField()
     candidate_name = serializers.CharField()
     reason = serializers.CharField(allow_blank=True)
+    reason_code = serializers.ChoiceField(choices=RejectReason.choices, allow_null=True)
     rejected_at = serializers.DateTimeField()
 
 
-class RecruiterOnJobSerializer(serializers.Serializer[dict[str, object]]):
-    id = serializers.UUIDField()
-    nickname = serializers.CharField()
+class RecruiterOnJobSerializer(RecruiterRefSerializer):
     cv_count = serializers.IntegerField()
+    last_submitted_at = serializers.DateTimeField(allow_null=True)
+    stage_counts = HomePipelineSerializer()
 
 
 class JobOverviewSerializer(serializers.Serializer[dict[str, object]]):
@@ -567,6 +627,9 @@ class JobOverviewSerializer(serializers.Serializer[dict[str, object]]):
     recruiters = RecruiterOnJobSerializer(many=True)
     note_for_recruiters = serializers.CharField(allow_blank=True)
     unanswered_questions = serializers.IntegerField()
+    stage_counts = HomePipelineSerializer()
+    stage_notes = HomeStageNotesSerializer()
+    needs_you = QueueRowSerializer(many=True)
 
 
 class MarketplaceJobListItemSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):

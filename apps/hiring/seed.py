@@ -136,6 +136,7 @@ DECIDED_APPROVALS = [
     ),
 ]
 
+OFFER_DEADLINE_DAYS = 4
 GUARANTEE_DAYS = 60
 # candidate, days since the start date, outcome ("" = the hire is still running)
 PLACEMENTS = [
@@ -179,6 +180,11 @@ def seed(ctx: SeedContext) -> None:
         # Written a couple of hours after the interview ended, not when the seeder ran.
         written = interview.ends_at + timedelta(hours=2)
         Feedback.objects.filter(pk=feedback.pk).update(created_at=written, updated_at=written)
+
+    # The offer in the demo is due in four days, so it shows as waiting on the company.
+    Application.objects.filter(job__company=job.company, stage=Stage.OFFER).update(
+        offer_expires_on=timezone.localdate() + timedelta(days=OFFER_DEADLINE_DAYS)
+    )
 
     now = timezone.now()
     for name, email, hours_ago, body in NOTES:

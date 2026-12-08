@@ -1,7 +1,7 @@
 """Payloads for the candidate detail screen."""
 
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, cast
 
 from django.utils import timezone
@@ -9,16 +9,19 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User
-from apps.candidates.models import Application, Candidate, Stage
+from apps.candidates.models import Application, Candidate, RejectReason, Stage
 from apps.candidates.serializers import (
     ApplicationRecruiterSerializer,
+    DuplicateOwnerSerializer,
     RecruiterSubmissionDetailSerializer,
+    duplicate_owner_of,
 )
 from apps.chat.models import BODY_MAX_LENGTH
-from apps.chat.serializers import sanitise_body
+from apps.chat.serializers import mentions_field, sanitise_body
 from apps.companies.models import CompanyRole
 from apps.hiring.cv import CvKind, cv_kind
-from apps.hiring.history import stage_history
+from apps.hiring.duplicates import owned_until
+from apps.hiring.history import StageEntryKind, stage_history
 from apps.hiring.models import (
     LOCATION_MAX_LENGTH,
     NOTE_MAX_LENGTH,
@@ -28,6 +31,7 @@ from apps.hiring.models import (
     Feedback,
     Interview,
     InterviewFormat,
+    LeaveReason,
     Placement,
     PlacementOutcome,
     Verdict,
@@ -39,14 +43,11 @@ from apps.hiring.placements import (
     PlacementStatus,
     placement_state,
 )
+from apps.hiring.queues import QUEUE_GROUPS, QUEUE_KINDS, requester_name
 from apps.hiring.workflow import Action, available_actions, last_decline, pending_approval
 from apps.jobs.access import can_view_job
 from apps.jobs.bounty import CommissionEstimateField, CommissionIsExactField
 from apps.jobs.models import JobStatus
-
-
-def requester_name(approval: ApprovalRequest) -> str:
-    return approval.requested_by.full_name if approval.requested_by else "A former teammate"
 
 
 class DetailJobSerializer(serializers.Serializer[object]):
@@ -123,6 +124,7 @@ class StageEntrySerializer(serializers.Serializer[object]):
     stage = serializers.ChoiceField(choices=Stage.choices, read_only=True)
     at = serializers.DateTimeField(read_only=True)
     by = serializers.CharField(read_only=True, allow_null=True)
+    kind = serializers.ChoiceField(choices=StageEntryKind.choices, read_only=True)
 
 
 def cv_kind_of(application: Application) -> str:
@@ -154,6 +156,9 @@ class CompanyPlacementSerializer(serializers.ModelSerializer[Placement]):
     outcome = serializers.ChoiceField(
         choices=PlacementOutcome.choices, allow_blank=True, read_only=True
     )
+    leave_reason = serializers.ChoiceField(
+        choices=LeaveReason.choices, allow_blank=True, read_only=True
+    )
     can_change_start_date = serializers.SerializerMethodField()
     can_report_no_show = serializers.SerializerMethodField()
     can_report_left = serializers.SerializerMethodField()
@@ -172,6 +177,7 @@ class CompanyPlacementSerializer(serializers.ModelSerializer[Placement]):
             "days_left",
             "status",
             "outcome",
+            "leave_reason",
             "ended_on",
             "outcome_note",
             "can_change_start_date",
@@ -257,11 +263,13 @@ class PlacementStartDateSerializer(serializers.Serializer[object]):
 
 
 NEEDS_LEFT_DATE = "Say the last day they worked."
+NEEDS_LEFT_REASON = "Say why they left."
 NEEDS_LEFT_NOTE = "Say what happened."
 
 
 class PlacementReportSerializer(serializers.Serializer[object]):
     outcome = serializers.ChoiceField(choices=PlacementOutcome.choices)
+    leave_reason = serializers.ChoiceField(choices=LeaveReason.choices, required=False)
     ended_on = serializers.DateField(required=False, allow_null=True, default=None)
     note = serializers.CharField(
         max_length=OUTCOME_NOTE_MAX_LENGTH, allow_blank=True, required=False, default=""
@@ -272,7 +280,10 @@ class PlacementReportSerializer(serializers.Serializer[object]):
             errors: dict[str, list[str]] = {}
             if attrs["ended_on"] is None:
                 errors["ended_on"] = [NEEDS_LEFT_DATE]
-            if not attrs["note"].strip():
+            reason = attrs.get("leave_reason")
+            if reason is None:
+                errors["leave_reason"] = [NEEDS_LEFT_REASON]
+            elif reason == LeaveReason.OTHER and not attrs["note"].strip():
                 errors["note"] = [NEEDS_LEFT_NOTE]
             if errors:
                 raise serializers.ValidationError(errors)
@@ -296,6 +307,8 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
     candidate = CandidateFactsSerializer(read_only=True)
     recruiter = ApplicationRecruiterSerializer(read_only=True)
     first_submitted_at = serializers.SerializerMethodField()
+    duplicate_owner = serializers.SerializerMethodField()
+    owned_until = serializers.SerializerMethodField()
     cv_kind = serializers.SerializerMethodField()
     interviews = InterviewSerializer(many=True, read_only=True)
     pending_approval = serializers.SerializerMethodField()
@@ -303,6 +316,7 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
     history = serializers.SerializerMethodField()
     actions = serializers.SerializerMethodField()
     placement = serializers.SerializerMethodField()
+    action_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Application
@@ -315,8 +329,13 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
             "submitted_at",
             "stage_changed_at",
             "rejected_reason",
+            "rejected_reason_code",
+            "offer_expires_on",
             "is_duplicate",
             "first_submitted_at",
+            "duplicate_owner",
+            "owned_until",
+            "duplicate_review_requested_at",
             "cv_filename",
             "cv_kind",
             "reason_for_leaving",
@@ -329,19 +348,36 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
             "history",
             "actions",
             "placement",
+            "action_id",
         )
         read_only_fields = fields
 
     @extend_schema_field(serializers.DateTimeField(allow_null=True))
     def get_first_submitted_at(self, application: Application) -> str | None:
-        """Spec decision 17: when the first submission sits on a job the viewer can't see,
-        they get the "duplicate" flag and nothing else about it."""
+        """The date of the first submission, for the job's own team. Spec decision 17 still holds
+        here: a first submission on a job the viewer can't see gives null. It no longer hides the
+        owner: `duplicate_owner` names the agency and carries `owned_until` and
+        `first_submitted_at` to every company viewer (ruling R3: P16 overrides decision 17 for
+        the company), with only the owner's `stage` held back."""
         first = application.duplicate_of
         viewer = self.context["request"].user
         if first is None or not can_view_job(viewer, first.job):
             return None
         stamp: str = serializers.DateTimeField().to_representation(first.submitted_at)
         return stamp
+
+    @extend_schema_field(DuplicateOwnerSerializer(allow_null=True))
+    def get_duplicate_owner(self, application: Application) -> Any:
+        """The company side sees the owning agency and its dates, wherever the first submission
+        sits (ruling R3: P16 overrides spec decision 17). Recruiter payloads never carry it."""
+        return duplicate_owner_of(application, self.context)
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_owned_until(self, application: Application) -> str | None:
+        """When this agency's hold on the candidate ends (null for a duplicate). Company side
+        only: the recruiter's submission detail is another serializer and never has it."""
+        ends = owned_until(application)
+        return None if ends is None else ends.isoformat()
 
     @extend_schema_field(serializers.ChoiceField(choices=CvKind.choices))
     def get_cv_kind(self, application: Application) -> str:
@@ -373,16 +409,49 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
     def get_placement(self, application: Application) -> Any:
         return placement_block(CompanyPlacementSerializer, application, self.context)
 
+    @extend_schema_field(serializers.UUIDField(allow_null=True))
+    def get_action_id(self, application: Application) -> str | None:
+        """The command this response answers, when it can be undone; null everywhere else."""
+        action_id = self.context.get("action_id")
+        return None if action_id is None else str(action_id)
+
+
+class RevertSerializer(serializers.Serializer[object]):
+    action_id = serializers.UUIDField()
+
 
 ARCHIVE_NEEDS_REASON = "Say why you are archiving this candidate."
 ENDS_BEFORE_START = "The interview must end after it starts."
 
 
 class ArchiveSerializer(serializers.Serializer[object]):
-    reason = serializers.CharField(
-        max_length=REASON_MAX_LENGTH,
-        error_messages={"blank": ARCHIVE_NEEDS_REASON, "required": ARCHIVE_NEEDS_REASON},
-    )
+    reason_code = serializers.ChoiceField(choices=RejectReason.choices)
+    reason = serializers.CharField(max_length=REASON_MAX_LENGTH, required=False, allow_blank=True)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs["reason"] = attrs.get("reason", "").strip()
+        if attrs["reason_code"] == RejectReason.OTHER and not attrs["reason"]:
+            raise serializers.ValidationError({"reason": [ARCHIVE_NEEDS_REASON]})
+        return attrs
+
+
+OFFER_DEADLINE_MAX_DAYS = 60
+OFFER_DEADLINE_PAST = "The offer deadline cannot be in the past."
+OFFER_DEADLINE_FAR = "The offer deadline must be within 60 days."
+
+
+class OfferSerializer(serializers.Serializer[object]):
+    expires_on = serializers.DateField(required=False, allow_null=True)
+
+    def validate_expires_on(self, value: date | None) -> date | None:
+        if value is None:
+            return None
+        today = timezone.localdate()
+        if value < today:
+            raise serializers.ValidationError(OFFER_DEADLINE_PAST)
+        if value > today + timedelta(days=OFFER_DEADLINE_MAX_DAYS):
+            raise serializers.ValidationError(OFFER_DEADLINE_FAR)
+        return value
 
 
 class HireSerializer(serializers.Serializer[object]):
@@ -524,6 +593,7 @@ class DiscussionMessageCreateSerializer(serializers.Serializer[object]):
         max_length=BODY_MAX_LENGTH,
         error_messages={"blank": EMPTY_DISCUSSION, "required": EMPTY_DISCUSSION},
     )
+    mentions = mentions_field()
 
     def validate_body(self, value: str) -> str:
         cleaned = sanitise_body(value)
@@ -557,6 +627,7 @@ class SubmissionDetailSerializer(RecruiterSubmissionDetailSerializer):
         fields = (
             *RecruiterSubmissionDetailSerializer.Meta.fields,
             "rejected_reason",
+            "rejected_reason_code",
             "cv_kind",
             "interviews",
             "history",
@@ -575,3 +646,117 @@ class SubmissionDetailSerializer(RecruiterSubmissionDetailSerializer):
     @extend_schema_field(RecruiterPlacementSerializer(allow_null=True))
     def get_placement(self, application: Application) -> Any:
         return placement_block(RecruiterPlacementSerializer, application, self.context)
+
+
+class ReviewCandidateSerializer(serializers.Serializer[object]):
+    full_name = serializers.CharField()
+    current_title = serializers.CharField()
+    location = serializers.CharField()
+    years_experience = serializers.IntegerField(allow_null=True)
+    expected_salary = serializers.DecimalField(max_digits=15, decimal_places=0, allow_null=True)
+
+
+class ReviewRecruiterSerializer(serializers.Serializer[object]):
+    """Only the nickname, and the day this headhunter first took one of the company's jobs."""
+
+    id = serializers.UUIDField()
+    nickname = serializers.CharField()
+    since = serializers.DateField(allow_null=True)
+
+
+class RecruiterStatsSerializer(serializers.Serializer[object]):
+    job_cv_count = serializers.IntegerField()
+    interviewing = serializers.IntegerField()
+    hired_at_company = serializers.IntegerField()
+
+
+class ReviewItemSerializer(serializers.Serializer[object]):
+    id = serializers.UUIDField()
+    job = DetailJobSerializer()
+    candidate = ReviewCandidateSerializer()
+    recruiter = ReviewRecruiterSerializer()
+    submitted_at = serializers.DateTimeField()
+    is_duplicate = serializers.BooleanField()
+    duplicate_owner = DuplicateOwnerSerializer(allow_null=True)
+    cv_filename = serializers.CharField()
+    cv_kind = serializers.ChoiceField(choices=CvKind.choices)
+    recruiter_stats = RecruiterStatsSerializer()
+
+
+class ReviewCountSerializer(serializers.Serializer[object]):
+    count = serializers.IntegerField()
+
+
+class QueueQuestionSerializer(serializers.Serializer[object]):
+    id = serializers.UUIDField()
+    body = serializers.CharField()
+    asker_nickname = serializers.CharField(allow_null=True)
+    partner_count = serializers.IntegerField()
+
+
+class QueueApprovalSerializer(serializers.Serializer[object]):
+    id = serializers.UUIDField()
+    requested_by_name = serializers.CharField(help_text="The teammate who asked for the approval.")
+
+
+class QueueDetailSerializer(serializers.Serializer[object]):
+    """Only the key that fits the row's kind is set; the others are null."""
+
+    duplicate_owner = DuplicateOwnerSerializer(allow_null=True)
+    offer_expires_on = serializers.DateField(allow_null=True)
+    question = QueueQuestionSerializer(allow_null=True)
+    approval = QueueApprovalSerializer(allow_null=True)
+
+
+class QueueRowSerializer(serializers.Serializer[object]):
+    kind = serializers.ChoiceField(choices=QUEUE_KINDS)
+    key = serializers.CharField()
+    job = DetailJobSerializer()
+    application_id = serializers.UUIDField(allow_null=True)
+    candidate_name = serializers.CharField(allow_null=True)
+    recruiter_nickname = serializers.CharField(allow_null=True)
+    since = serializers.DateTimeField()
+    due_on = serializers.DateField()
+    group = serializers.ChoiceField(choices=QUEUE_GROUPS)
+    detail = QueueDetailSerializer()
+
+
+class CompanyQueueSerializer(serializers.Serializer[object]):
+    rows = QueueRowSerializer(many=True)
+
+
+class PipelineCandidateSerializer(serializers.Serializer[object]):
+    full_name = serializers.CharField()
+
+
+class PipelineApplicationSerializer(serializers.Serializer[object]):
+    id = serializers.UUIDField()
+    candidate = PipelineCandidateSerializer()
+    recruiter = ApplicationRecruiterSerializer()
+    stage = serializers.ChoiceField(choices=Stage.choices)
+    stage_changed_at = serializers.DateTimeField()
+    submitted_at = serializers.DateTimeField()
+    is_duplicate = serializers.BooleanField()
+    duplicate_owner = DuplicateOwnerSerializer(allow_null=True)
+    # Other applications point at this one as the first submission of the same candidate.
+    is_first_submitter = serializers.BooleanField()
+    # Set while a duplicate waits for Sparktal's check: the card is not waiting on the company.
+    duplicate_review_requested_at = serializers.DateTimeField(allow_null=True)
+    rejected_reason_code = serializers.ChoiceField(choices=RejectReason.choices, allow_null=True)
+    rejected_reason = serializers.CharField(allow_blank=True)
+    # Set only on an application in Offer.
+    offer_expires_on = serializers.DateField(allow_null=True)
+    has_upcoming_interview = serializers.BooleanField()
+    actions = serializers.ListField(child=serializers.ChoiceField(choices=Action.choices))
+
+
+class PipelineLaneSerializer(ApplicationRecruiterSerializer):
+    """A column of the board: false in `current` for a headhunter who left the job but whose
+    CVs are still on it."""
+
+    current = serializers.BooleanField(read_only=True)
+
+
+class PipelineSerializer(serializers.Serializer[object]):
+    recruiters = PipelineLaneSerializer(many=True)
+    applications = PipelineApplicationSerializer(many=True)

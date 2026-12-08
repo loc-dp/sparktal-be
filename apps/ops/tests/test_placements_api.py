@@ -36,6 +36,7 @@ OPS_FIELDS = {
     "days_left",
     "status",
     "outcome",
+    "leave_reason",
     "ended_on",
     "outcome_note",
     "can_change_start_date",

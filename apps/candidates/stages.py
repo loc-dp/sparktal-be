@@ -2,9 +2,16 @@
 
 from collections.abc import Iterable
 
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, IntegerField, Q, Value, When
 
 STAGE_ORDER: list[str] = ["shortlisted", "new", "screen", "interview", "offer", "onboarded"]
+
+
+def waiting_new(prefix: str = "") -> Q:
+    """A new CV the company still has to decide (ruling R24): a duplicate sent to Sparktal for
+    review is Sparktal's, so every "new / waiting on you" number leaves it out. `prefix` reaches
+    the application through a relation, e.g. "applications__"."""
+    return Q(**{f"{prefix}stage": "new", f"{prefix}duplicate_review_requested_at__isnull": True})
 
 
 def current_stage(stages: Iterable[str]) -> str | None:

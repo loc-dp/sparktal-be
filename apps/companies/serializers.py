@@ -222,6 +222,26 @@ class ImageUploadSerializer(serializers.Serializer[Any]):
     file = serializers.FileField()
 
 
+class HomePipelineSerializer(serializers.Serializer[dict[str, int]]):
+    shortlisted = serializers.IntegerField()
+    new = serializers.IntegerField()
+    screen = serializers.IntegerField()
+    interview = serializers.IntegerField()
+    offer = serializers.IntegerField()
+    onboarded = serializers.IntegerField()
+    rejected = serializers.IntegerField()
+
+
+class JobGuaranteeSerializer(serializers.Serializer[dict[str, Any]]):
+    """The placement on a job that is in its cam kết and ends soonest."""
+
+    candidate_name = serializers.CharField()
+    days_left = serializers.IntegerField(
+        help_text="Whole Asia/Ho_Chi_Minh days from today to the end of the cam kết."
+    )
+    ends_on = serializers.DateField(help_text="The first day after the cam kết.")
+
+
 class HomeJobRowSerializer(serializers.Serializer[dict[str, Any]]):
     id = serializers.UUIDField()
     title = serializers.CharField()
@@ -230,6 +250,10 @@ class HomeJobRowSerializer(serializers.Serializer[dict[str, Any]]):
     cv_count = serializers.IntegerField()
     new_count = serializers.IntegerField()
     unanswered_questions = serializers.IntegerField()
+    stage_counts = HomePipelineSerializer()
+    recruiter_count = serializers.IntegerField()
+    needs_you = serializers.BooleanField()
+    guarantee = JobGuaranteeSerializer(allow_null=True)
 
 
 class HomeActionSerializer(serializers.Serializer[dict[str, Any]]):
@@ -249,19 +273,38 @@ class HomeJobCountsSerializer(serializers.Serializer[dict[str, int]]):
     closed = serializers.IntegerField()
 
 
-class HomePipelineSerializer(serializers.Serializer[dict[str, int]]):
-    shortlisted = serializers.IntegerField()
-    new = serializers.IntegerField()
-    screen = serializers.IntegerField()
-    interview = serializers.IntegerField()
-    offer = serializers.IntegerField()
-    onboarded = serializers.IntegerField()
-    rejected = serializers.IntegerField()
+class HomeStageNotesSerializer(serializers.Serializer[dict[str, Any]]):
+    shortlisted_recruiters = serializers.IntegerField()
+    screen_longest_days = serializers.IntegerField(allow_null=True)
+    interview_unscheduled = serializers.IntegerField()
+    offer_nearest_expiry = serializers.DateField(allow_null=True)
+    onboarded_in_guarantee = serializers.IntegerField()
+
+
+class HomeRecruiterSerializer(serializers.Serializer[dict[str, Any]]):
+    id = serializers.UUIDField()
+    nickname = serializers.CharField()
+    job_count = serializers.IntegerField()
+    cv_count = serializers.IntegerField()
+    interviewing = serializers.IntegerField()
+    offers = serializers.IntegerField()
+
+
+class GuaranteeFocusSerializer(serializers.Serializer[dict[str, Any]]):
+    candidate_name = serializers.CharField()
+    job_title = serializers.CharField()
+    start_date = serializers.DateField()
+    guarantee_days = serializers.IntegerField()
+    guarantee_ends_on = serializers.DateField()
+    days_elapsed = serializers.IntegerField()
 
 
 class CompanyHomeSerializer(serializers.Serializer[dict[str, Any]]):
     jobs = HomeJobCountsSerializer()
     pipeline = HomePipelineSerializer()
+    stage_notes = HomeStageNotesSerializer()
+    recruiters = HomeRecruiterSerializer(many=True)
+    guarantee_focus = GuaranteeFocusSerializer(allow_null=True)
     active_jobs = HomeJobRowSerializer(many=True)
     actions = HomeActionSerializer(many=True)
 

@@ -84,7 +84,9 @@ paths:
   /api/v1/applications/{id}/archive:
     post:
       operationId: applications_archive_create
-      description: POST runs one stage command and answers with the fresh detail.
+      description: |-
+        POST runs one stage command and answers with the fresh detail, plus the `action_id`
+        to undo it with when the command can be undone.
       parameters:
       - in: path
         name: id
@@ -185,6 +187,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/CvText'
           description: ''
+  /api/v1/applications/{id}/duplicate-review:
+    post:
+      operationId: applications_duplicate_review_create
+      description: Ask Sparktal to look at a duplicate again; it leaves the review
+        queue.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - hiring
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDetail'
+          description: ''
   /api/v1/applications/{id}/feedback:
     get:
       operationId: applications_feedback_list
@@ -211,7 +236,9 @@ paths:
   /api/v1/applications/{id}/hire:
     post:
       operationId: applications_hire_create
-      description: POST runs one stage command and answers with the fresh detail.
+      description: |-
+        POST runs one stage command and answers with the fresh detail, plus the `action_id`
+        to undo it with when the command can be undone.
       parameters:
       - in: path
         name: id
@@ -346,7 +373,9 @@ paths:
   /api/v1/applications/{id}/move-forward:
     post:
       operationId: applications_move_forward_create
-      description: POST runs one stage command and answers with the fresh detail.
+      description: |-
+        POST runs one stage command and answers with the fresh detail, plus the `action_id`
+        to undo it with when the command can be undone.
       parameters:
       - in: path
         name: id
@@ -423,7 +452,9 @@ paths:
   /api/v1/applications/{id}/offer:
     post:
       operationId: applications_offer_create
-      description: POST runs one stage command and answers with the fresh detail.
+      description: |-
+        POST runs one stage command and answers with the fresh detail, plus the `action_id`
+        to undo it with when the command can be undone.
       parameters:
       - in: path
         name: id
@@ -433,6 +464,17 @@ paths:
         required: true
       tags:
       - hiring
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OfferRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OfferRequest'
       security:
       - cookieAuth: []
       responses:
@@ -441,6 +483,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
+          description: ''
+  /api/v1/applications/{id}/revert:
+    post:
+      operationId: applications_revert_create
+      description: Undo the caller's own newest stage command, within 10 minutes.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - hiring
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevertRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RevertRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RevertRequest'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDetail'
+          description: ''
+  /api/v1/applications/review-queue:
+    get:
+      operationId: applications_review_queue_list
+      description: 'Every new CV on the jobs the caller sees, as one deck: not paginated,
+        at most 200.'
+      parameters:
+      - in: query
+        name: job
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: ordering
+        schema:
+          type: string
+          enum:
+          - -submitted_at
+          - submitted_at
+          default: submitted_at
+      tags:
+      - hiring
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReviewItem'
+          description: ''
+  /api/v1/applications/review-queue/count:
+    get:
+      operationId: applications_review_queue_count_retrieve
+      tags:
+      - hiring
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewCount'
           description: ''
   /api/v1/approval-requests/{id}/decision:
     post:
@@ -839,6 +961,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Channel'
+          description: ''
+  /api/v1/chat/channels/{id}/mentionable:
+    get:
+      operationId: chat_channels_mentionable_list
+      description: |-
+        The company people a message in this thread may @-mention: those who can see the job,
+        but not the caller. Ops never shows up. A headhunter cannot mention, so gets a 404.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - chat
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Mentionable'
           description: ''
   /api/v1/chat/channels/{id}/messages:
     get:
@@ -1264,6 +1412,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedCompanyPlacementList'
+          description: ''
+  /api/v1/company/queue:
+    get:
+      operationId: company_queue_retrieve
+      description: 'What waits on the caller: new CVs, interviews to book, offers,
+        questions, approvals.'
+      tags:
+      - hiring
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyQueue'
           description: ''
   /api/v1/company/talent-pool:
     get:
@@ -2127,6 +2291,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobOverview'
           description: ''
+  /api/v1/jobs/{id}/pipeline:
+    get:
+      operationId: jobs_pipeline_retrieve
+      description: 'All of a job''s applications at once, not paginated: at most 1000,
+        newest first.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - hiring
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
+          description: ''
   /api/v1/jobs/{id}/post:
     post:
       operationId: jobs_post_create
@@ -2422,6 +2609,81 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/notifications:
+    get:
+      operationId: notifications_list
+      description: The caller's notifications, newest first.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: unread
+        schema:
+          type: boolean
+        description: Only the rows not read yet.
+      tags:
+      - notifications
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedNotificationList'
+          description: ''
+  /api/v1/notifications/read:
+    post:
+      operationId: notifications_read_create
+      description: |-
+        Mark some rows (`ids`) or every row (`all`) read. Ids that are not the caller's are
+        ignored. Answers with how many rows are still unread.
+      tags:
+      - notifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkReadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MarkReadRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MarkReadRequest'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadCount'
+          description: ''
+  /api/v1/notifications/unread-count:
+    get:
+      operationId: notifications_unread_count_retrieve
+      tags:
+      - notifications
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadCount'
+          description: ''
   /api/v1/ops/companies:
     get:
       operationId: ops_companies_list
@@ -3784,6 +4046,17 @@ components:
         rejected_reason:
           type: string
           readOnly: true
+        rejected_reason_code:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RejectReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        offer_expires_on:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
         is_duplicate:
           type: boolean
           readOnly: true
@@ -3792,6 +4065,21 @@ components:
           format: date-time
           nullable: true
           readOnly: true
+        duplicate_owner:
+          allOf:
+          - $ref: '#/components/schemas/DuplicateOwner'
+          nullable: true
+          readOnly: true
+        owned_until:
+          type: string
+          format: date
+          nullable: true
+          readOnly: true
+        duplicate_review_requested_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
         cv_filename:
           type: string
           readOnly: true
@@ -3841,12 +4129,20 @@ components:
           - $ref: '#/components/schemas/CompanyPlacement'
           nullable: true
           readOnly: true
+        action_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
       required:
+      - action_id
       - actions
       - candidate
       - consultant_note
       - cv_filename
       - cv_kind
+      - duplicate_owner
+      - duplicate_review_requested_at
       - first_submitted_at
       - history
       - id
@@ -3855,12 +4151,15 @@ components:
       - job
       - last_decline
       - motivation
+      - offer_expires_on
       - other_notes
+      - owned_until
       - pending_approval
       - placement
       - reason_for_leaving
       - recruiter
       - rejected_reason
+      - rejected_reason_code
       - stage
       - stage_changed_at
       - submitted_at
@@ -3897,12 +4196,37 @@ components:
         cv_filename:
           type: string
           readOnly: true
+        rejected_reason_code:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RejectReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        offer_expires_on:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        duplicate_owner:
+          allOf:
+          - $ref: '#/components/schemas/DuplicateOwner'
+          nullable: true
+          readOnly: true
+        duplicate_review_requested_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
       required:
       - candidate
       - cv_filename
+      - duplicate_owner
+      - duplicate_review_requested_at
       - id
       - is_duplicate
+      - offer_expires_on
       - recruiter
+      - rejected_reason_code
       - stage
       - stage_changed_at
       - submitted_at
@@ -3946,12 +4270,13 @@ components:
     ArchiveRequest:
       type: object
       properties:
+        reason_code:
+          $ref: '#/components/schemas/RejectReasonEnum'
         reason:
           type: string
-          minLength: 1
           maxLength: 1000
       required:
-      - reason
+      - reason_code
     AuthorKindEnum:
       enum:
       - company
@@ -4397,6 +4722,11 @@ components:
         unread_count:
           type: integer
           readOnly: true
+        counterpart_read_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
         last_message_at:
           type: string
           format: date-time
@@ -4409,6 +4739,7 @@ components:
       required:
       - application
       - company
+      - counterpart_read_at
       - id
       - job
       - last_message
@@ -4500,6 +4831,16 @@ components:
           $ref: '#/components/schemas/HomeJobCounts'
         pipeline:
           $ref: '#/components/schemas/HomePipeline'
+        stage_notes:
+          $ref: '#/components/schemas/HomeStageNotes'
+        recruiters:
+          type: array
+          items:
+            $ref: '#/components/schemas/HomeRecruiter'
+        guarantee_focus:
+          allOf:
+          - $ref: '#/components/schemas/GuaranteeFocus'
+          nullable: true
         active_jobs:
           type: array
           items:
@@ -4511,8 +4852,11 @@ components:
       required:
       - actions
       - active_jobs
+      - guarantee_focus
       - jobs
       - pipeline
+      - recruiters
+      - stage_notes
     CompanyPlacement:
       type: object
       description: 'A hire as the company reads it: the dates and the outcome, never
@@ -4559,6 +4903,11 @@ components:
           oneOf:
           - $ref: '#/components/schemas/PlacementOutcomeEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        leave_reason:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LeaveReasonEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         ended_on:
           type: string
           format: date
@@ -4588,6 +4937,7 @@ components:
       - guarantee_ends_on
       - id
       - job
+      - leave_reason
       - outcome
       - outcome_note
       - recruiter_nickname
@@ -4680,6 +5030,15 @@ components:
       - location
       - skills
       - years_experience
+    CompanyQueue:
+      type: object
+      properties:
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueRow'
+      required:
+      - rows
     CompanyTypeEnum:
       enum:
       - fdi
@@ -4860,6 +5219,13 @@ components:
           type: string
           minLength: 1
           maxLength: 4000
+        mentions:
+          type: array
+          items:
+            type: string
+            format: uuid
+          writeOnly: true
+          maxItems: 50
       required:
       - body
     DiscussionPage:
@@ -4874,11 +5240,16 @@ components:
             $ref: '#/components/schemas/Message'
         has_more:
           type: boolean
+        counterpart_read_at:
+          type: string
+          format: date-time
+          nullable: true
         channel_id:
           type: string
           format: uuid
       required:
       - channel_id
+      - counterpart_read_at
       - has_more
       - results
     DuplicateCheckRequest:
@@ -4904,6 +5275,33 @@ components:
       - duplicate
       - first_submitted_at
       - window_months
+    DuplicateOwner:
+      type: object
+      description: 'Who submitted the candidate first. Company users only: recruiters
+        never get this.'
+      properties:
+        recruiter_nickname:
+          type: string
+          readOnly: true
+        owned_until:
+          type: string
+          format: date
+          readOnly: true
+        first_submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        stage:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/StageEnum'
+          - $ref: '#/components/schemas/NullEnum'
+      required:
+      - first_submitted_at
+      - owned_until
+      - recruiter_nickname
+      - stage
     Feedback:
       type: object
       properties:
@@ -4977,6 +5375,30 @@ components:
         * `sales` - Sales
         * `operations` - Operations
         * `other` - Other
+    GuaranteeFocus:
+      type: object
+      properties:
+        candidate_name:
+          type: string
+        job_title:
+          type: string
+        start_date:
+          type: string
+          format: date
+        guarantee_days:
+          type: integer
+        guarantee_ends_on:
+          type: string
+          format: date
+        days_elapsed:
+          type: integer
+      required:
+      - candidate_name
+      - days_elapsed
+      - guarantee_days
+      - guarantee_ends_on
+      - job_title
+      - start_date
     Health:
       type: object
       properties:
@@ -5050,12 +5472,26 @@ components:
           type: integer
         unanswered_questions:
           type: integer
+        stage_counts:
+          $ref: '#/components/schemas/HomePipeline'
+        recruiter_count:
+          type: integer
+        needs_you:
+          type: boolean
+        guarantee:
+          allOf:
+          - $ref: '#/components/schemas/JobGuarantee'
+          nullable: true
       required:
       - current_stage
       - cv_count
       - days_open
+      - guarantee
       - id
+      - needs_you
       - new_count
+      - recruiter_count
+      - stage_counts
       - title
       - unanswered_questions
     HomePipeline:
@@ -5083,6 +5519,51 @@ components:
       - rejected
       - screen
       - shortlisted
+    HomeRecruiter:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+        job_count:
+          type: integer
+        cv_count:
+          type: integer
+        interviewing:
+          type: integer
+        offers:
+          type: integer
+      required:
+      - cv_count
+      - id
+      - interviewing
+      - job_count
+      - nickname
+      - offers
+    HomeStageNotes:
+      type: object
+      properties:
+        shortlisted_recruiters:
+          type: integer
+        screen_longest_days:
+          type: integer
+          nullable: true
+        interview_unscheduled:
+          type: integer
+        offer_nearest_expiry:
+          type: string
+          format: date
+          nullable: true
+        onboarded_in_guarantee:
+          type: integer
+      required:
+      - interview_unscheduled
+      - offer_nearest_expiry
+      - onboarded_in_guarantee
+      - screen_longest_days
+      - shortlisted_recruiters
     IndustryEnum:
       enum:
       - banking_finance
@@ -5379,6 +5860,9 @@ components:
           allOf:
           - $ref: '#/components/schemas/JobPermissions'
           readOnly: true
+        recruiter_count:
+          type: integer
+          readOnly: true
       required:
       - can_edit
       - closed_at
@@ -5389,6 +5873,7 @@ components:
       - location_label
       - permissions
       - published_at
+      - recruiter_count
       - share_token
       - status
       - teams
@@ -5497,6 +5982,24 @@ components:
       - draft
       - pending
       - submitted
+    JobGuarantee:
+      type: object
+      description: The placement on a job that is in its cam kết and ends soonest.
+      properties:
+        candidate_name:
+          type: string
+        days_left:
+          type: integer
+          description: Whole Asia/Ho_Chi_Minh days from today to the end of the cam
+            kết.
+        ends_on:
+          type: string
+          format: date
+          description: The first day after the cam kết.
+      required:
+      - candidate_name
+      - days_left
+      - ends_on
     JobKpis:
       type: object
       properties:
@@ -5572,19 +6075,48 @@ components:
         pending_changes:
           type: integer
           readOnly: true
+        unanswered_questions:
+          type: integer
+          readOnly: true
+        attention:
+          type: integer
+          readOnly: true
+        needs_you:
+          type: boolean
+          readOnly: true
+        stage_counts:
+          allOf:
+          - $ref: '#/components/schemas/HomePipeline'
+          readOnly: true
+        recruiters:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecruiterRef'
+          readOnly: true
+        guarantee:
+          allOf:
+          - $ref: '#/components/schemas/JobGuarantee'
+          nullable: true
+          readOnly: true
       required:
+      - attention
       - created_at
       - current_stage
       - cv_count
       - days_open
       - days_to_onboard
+      - guarantee
       - id
       - location_label
+      - needs_you
       - new_count
       - pending_changes
+      - recruiters
       - share_token
+      - stage_counts
       - team_names
       - title
+      - unanswered_questions
     JobOverview:
       type: object
       properties:
@@ -5606,12 +6138,23 @@ components:
           type: string
         unanswered_questions:
           type: integer
+        stage_counts:
+          $ref: '#/components/schemas/HomePipeline'
+        stage_notes:
+          $ref: '#/components/schemas/HomeStageNotes'
+        needs_you:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueueRow'
       required:
       - kpis
+      - needs_you
       - new_applicants
       - note_for_recruiters
       - recruiters
       - rejection_log
+      - stage_counts
+      - stage_notes
       - unanswered_questions
     JobPermissions:
       type: object
@@ -5815,6 +6358,18 @@ components:
         * `zh` - Mandarin
         * `ja` - Japanese
         * `other` - Other
+    LeaveReasonEnum:
+      enum:
+      - resigned
+      - let_go
+      - performance
+      - other
+      type: string
+      description: |-
+        * `resigned` - Resigned
+        * `let_go` - Let go by the company
+        * `performance` - Did not meet the job requirements
+        * `other` - Other
     LeaveResult:
       type: object
       properties:
@@ -5852,6 +6407,18 @@ components:
         * `bn` - Bac Ninh
         * `other` - Other province
         * `abroad` - Outside Vietnam
+    MarkReadRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 200
+        all:
+          type: boolean
+          default: false
     MarketplaceJob:
       type: object
       properties:
@@ -6246,6 +6813,25 @@ components:
         * `active` - active
         * `invited` - invited
         * `locked` - locked
+    Mentionable:
+      type: object
+      description: A company person a message may @-mention.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+      required:
+      - full_name
+      - id
+      - role
     Message:
       type: object
       properties:
@@ -6334,6 +6920,13 @@ components:
         quote_text:
           type: string
           maxLength: 1000
+        mentions:
+          type: array
+          items:
+            type: string
+            format: uuid
+          writeOnly: true
+          maxItems: 50
     MessageKindEnum:
       enum:
       - user
@@ -6351,7 +6944,12 @@ components:
             $ref: '#/components/schemas/Message'
         has_more:
           type: boolean
+        counterpart_read_at:
+          type: string
+          format: date-time
+          nullable: true
       required:
+      - counterpart_read_at
       - has_more
       - results
     NewApplicant:
@@ -6394,9 +6992,84 @@ components:
           maxLength: 4000
       required:
       - body
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/NotificationKindEnum'
+          readOnly: true
+        payload:
+          readOnly: true
+        dedupe_key:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        read_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - created_at
+      - dedupe_key
+      - id
+      - kind
+      - payload
+      - read_at
+    NotificationKindEnum:
+      enum:
+      - new_cv
+      - duplicate
+      - question
+      - answer
+      - new_message
+      - mention
+      - stage_changed
+      - offer_expiring
+      - guarantee_ending
+      - duplicate_review
+      - assigned
+      - payout_paid
+      - job_waiting
+      - payout_due
+      - left_during_guarantee
+      - company_signed_up
+      type: string
+      description: |-
+        * `new_cv` - New CV
+        * `duplicate` - Duplicate
+        * `question` - Question
+        * `answer` - Answer
+        * `new_message` - New message
+        * `mention` - Mention
+        * `stage_changed` - Stage changed
+        * `offer_expiring` - Offer expiring
+        * `guarantee_ending` - Guarantee ending
+        * `duplicate_review` - Duplicate review
+        * `assigned` - Assigned
+        * `payout_paid` - Payout paid
+        * `job_waiting` - Job waiting
+        * `payout_due` - Payout due
+        * `left_during_guarantee` - Left during guarantee
+        * `company_signed_up` - Company signed up
     NullEnum:
       enum:
       - null
+    OfferRequest:
+      type: object
+      properties:
+        expires_on:
+          type: string
+          format: date
+          nullable: true
     Office:
       type: object
       properties:
@@ -6988,6 +7661,11 @@ components:
           oneOf:
           - $ref: '#/components/schemas/PlacementOutcomeEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        leave_reason:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LeaveReasonEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         ended_on:
           type: string
           format: date
@@ -7067,6 +7745,7 @@ components:
       - guarantee_ends_on
       - id
       - job
+      - leave_reason
       - outcome
       - outcome_note
       - paid_amount
@@ -7372,6 +8051,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MarketplaceJobListItem'
+    PaginatedNotificationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
     PaginatedOpsCompanyList:
       type: object
       required:
@@ -7883,6 +8585,110 @@ components:
       required:
       - full_name
       - id
+    Pipeline:
+      type: object
+      properties:
+        recruiters:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineLane'
+        applications:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineApplication'
+      required:
+      - applications
+      - recruiters
+    PipelineApplication:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        candidate:
+          $ref: '#/components/schemas/PipelineCandidate'
+        recruiter:
+          $ref: '#/components/schemas/ApplicationRecruiter'
+        stage:
+          $ref: '#/components/schemas/StageEnum'
+        stage_changed_at:
+          type: string
+          format: date-time
+        submitted_at:
+          type: string
+          format: date-time
+        is_duplicate:
+          type: boolean
+        duplicate_owner:
+          allOf:
+          - $ref: '#/components/schemas/DuplicateOwner'
+          nullable: true
+        is_first_submitter:
+          type: boolean
+        duplicate_review_requested_at:
+          type: string
+          format: date-time
+          nullable: true
+        rejected_reason_code:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RejectReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        rejected_reason:
+          type: string
+        offer_expires_on:
+          type: string
+          format: date
+          nullable: true
+        has_upcoming_interview:
+          type: boolean
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApplicationActionEnum'
+      required:
+      - actions
+      - candidate
+      - duplicate_owner
+      - duplicate_review_requested_at
+      - has_upcoming_interview
+      - id
+      - is_duplicate
+      - is_first_submitter
+      - offer_expires_on
+      - recruiter
+      - rejected_reason
+      - rejected_reason_code
+      - stage
+      - stage_changed_at
+      - submitted_at
+    PipelineCandidate:
+      type: object
+      properties:
+        full_name:
+          type: string
+      required:
+      - full_name
+    PipelineLane:
+      type: object
+      description: |-
+        A column of the board: false in `current` for a headhunter who left the job but whose
+        CVs are still on it.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        nickname:
+          type: string
+          readOnly: true
+        current:
+          type: boolean
+          readOnly: true
+      required:
+      - current
+      - id
+      - nickname
     PlacementJob:
       type: object
       properties:
@@ -7914,6 +8720,8 @@ components:
       properties:
         outcome:
           $ref: '#/components/schemas/PlacementOutcomeEnum'
+        leave_reason:
+          $ref: '#/components/schemas/LeaveReasonEnum'
         ended_on:
           type: string
           format: date
@@ -8047,6 +8855,129 @@ components:
       - id
       - location_label
       - title
+    QueueApproval:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        requested_by_name:
+          type: string
+          description: The teammate who asked for the approval.
+      required:
+      - id
+      - requested_by_name
+    QueueDetail:
+      type: object
+      description: Only the key that fits the row's kind is set; the others are null.
+      properties:
+        duplicate_owner:
+          allOf:
+          - $ref: '#/components/schemas/DuplicateOwner'
+          nullable: true
+        offer_expires_on:
+          type: string
+          format: date
+          nullable: true
+        question:
+          allOf:
+          - $ref: '#/components/schemas/QueueQuestion'
+          nullable: true
+        approval:
+          allOf:
+          - $ref: '#/components/schemas/QueueApproval'
+          nullable: true
+      required:
+      - approval
+      - duplicate_owner
+      - offer_expires_on
+      - question
+    QueueGroupEnum:
+      enum:
+      - late
+      - today
+      - week
+      - later
+      type: string
+      description: |-
+        * `late` - Late
+        * `today` - Today
+        * `week` - This week
+        * `later` - Later
+    QueueKindEnum:
+      enum:
+      - duplicate
+      - new_cv
+      - interview_unscheduled
+      - offer
+      - question
+      - approval
+      type: string
+      description: |-
+        * `duplicate` - Duplicate
+        * `new_cv` - New CV
+        * `interview_unscheduled` - Interview to schedule
+        * `offer` - Offer
+        * `question` - Question
+        * `approval` - Approval
+    QueueQuestion:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        body:
+          type: string
+        asker_nickname:
+          type: string
+          nullable: true
+        partner_count:
+          type: integer
+      required:
+      - asker_nickname
+      - body
+      - id
+      - partner_count
+    QueueRow:
+      type: object
+      properties:
+        kind:
+          $ref: '#/components/schemas/QueueKindEnum'
+        key:
+          type: string
+        job:
+          $ref: '#/components/schemas/DetailJob'
+        application_id:
+          type: string
+          format: uuid
+          nullable: true
+        candidate_name:
+          type: string
+          nullable: true
+        recruiter_nickname:
+          type: string
+          nullable: true
+        since:
+          type: string
+          format: date-time
+        due_on:
+          type: string
+          format: date
+        group:
+          $ref: '#/components/schemas/QueueGroupEnum'
+        detail:
+          $ref: '#/components/schemas/QueueDetail'
+      required:
+      - application_id
+      - candidate_name
+      - detail
+      - due_on
+      - group
+      - job
+      - key
+      - kind
+      - recruiter_nickname
+      - since
     ReadRequest:
       type: object
       properties:
@@ -8481,10 +9412,18 @@ components:
           type: string
         cv_count:
           type: integer
+        last_submitted_at:
+          type: string
+          format: date-time
+          nullable: true
+        stage_counts:
+          $ref: '#/components/schemas/HomePipeline'
       required:
       - cv_count
       - id
+      - last_submitted_at
       - nickname
+      - stage_counts
     RecruiterOverview:
       type: object
       properties:
@@ -8558,6 +9497,11 @@ components:
           oneOf:
           - $ref: '#/components/schemas/PlacementOutcomeEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        leave_reason:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LeaveReasonEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         ended_on:
           type: string
           format: date
@@ -8617,6 +9561,7 @@ components:
       - guarantee_ends_on
       - id
       - job
+      - leave_reason
       - outcome
       - outcome_note
       - paid_amount
@@ -8735,6 +9680,30 @@ components:
         * `pending` - Pending review
         * `approved` - Approved
         * `rejected` - Rejected
+    RecruiterRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+      required:
+      - id
+      - nickname
+    RecruiterStats:
+      type: object
+      properties:
+        job_cv_count:
+          type: integer
+        interviewing:
+          type: integer
+        hired_at_company:
+          type: integer
+      required:
+      - hired_at_company
+      - interviewing
+      - job_cv_count
     RecruiterSubmission:
       type: object
       properties:
@@ -8782,6 +9751,22 @@ components:
       - stage
       - stage_changed_at
       - submitted_at
+    RejectReasonEnum:
+      enum:
+      - experience
+      - salary
+      - location
+      - better_fit
+      - other
+      - duplicate
+      type: string
+      description: |-
+        * `experience` - Lacks the main experience
+        * `salary` - Salary outside the band
+        * `location` - Wrong location
+        * `better_fit` - A better-fit candidate is already in
+        * `other` - Other reason
+        * `duplicate` - Duplicate submission
     Rejection:
       type: object
       properties:
@@ -8792,6 +9777,11 @@ components:
           type: string
         reason:
           type: string
+        reason_code:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RejectReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
         rejected_at:
           type: string
           format: date-time
@@ -8799,7 +9789,102 @@ components:
       - candidate_name
       - id
       - reason
+      - reason_code
       - rejected_at
+    RevertRequest:
+      type: object
+      properties:
+        action_id:
+          type: string
+          format: uuid
+      required:
+      - action_id
+    ReviewCandidate:
+      type: object
+      properties:
+        full_name:
+          type: string
+        current_title:
+          type: string
+        location:
+          type: string
+        years_experience:
+          type: integer
+          nullable: true
+        expected_salary:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
+          nullable: true
+      required:
+      - current_title
+      - expected_salary
+      - full_name
+      - location
+      - years_experience
+    ReviewCount:
+      type: object
+      properties:
+        count:
+          type: integer
+      required:
+      - count
+    ReviewItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        job:
+          $ref: '#/components/schemas/DetailJob'
+        candidate:
+          $ref: '#/components/schemas/ReviewCandidate'
+        recruiter:
+          $ref: '#/components/schemas/ReviewRecruiter'
+        submitted_at:
+          type: string
+          format: date-time
+        is_duplicate:
+          type: boolean
+        duplicate_owner:
+          allOf:
+          - $ref: '#/components/schemas/DuplicateOwner'
+          nullable: true
+        cv_filename:
+          type: string
+        cv_kind:
+          $ref: '#/components/schemas/CvKindEnum'
+        recruiter_stats:
+          $ref: '#/components/schemas/RecruiterStats'
+      required:
+      - candidate
+      - cv_filename
+      - cv_kind
+      - duplicate_owner
+      - id
+      - is_duplicate
+      - job
+      - recruiter
+      - recruiter_stats
+      - submitted_at
+    ReviewRecruiter:
+      type: object
+      description: Only the nickname, and the day this headhunter first took one of
+        the company's jobs.
+      properties:
+        id:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+        since:
+          type: string
+          format: date
+          nullable: true
+      required:
+      - id
+      - nickname
+      - since
     RoleEnum:
       enum:
       - admin
@@ -8902,10 +9987,23 @@ components:
           type: string
           readOnly: true
           nullable: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/StageEntryKindEnum'
+          readOnly: true
       required:
       - at
       - by
+      - kind
       - stage
+    StageEntryKindEnum:
+      enum:
+      - move
+      - revert
+      type: string
+      description: |-
+        * `move` - Move
+        * `revert` - Revert
     StageEnum:
       enum:
       - shortlisted
@@ -9081,6 +10179,12 @@ components:
         rejected_reason:
           type: string
           readOnly: true
+        rejected_reason_code:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/RejectReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
         cv_kind:
           allOf:
           - $ref: '#/components/schemas/CvKindEnum'
@@ -9116,6 +10220,7 @@ components:
       - placement
       - reason_for_leaving
       - rejected_reason
+      - rejected_reason_code
       - stage
       - stage_changed_at
       - submitted_at
@@ -9212,6 +10317,14 @@ components:
       - full_name
       - id
       - role
+    UnreadCount:
+      type: object
+      properties:
+        count:
+          type: integer
+          description: Unread notifications.
+      required:
+      - count
     VerdictEnum:
       enum:
       - strong_yes

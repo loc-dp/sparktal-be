@@ -138,15 +138,16 @@ def test_offer_from_screen_is_a_conflict(application: Any) -> None:
 
 
 def test_archive_stores_the_reason(application: Any) -> None:
-    archive(application, "Salary expectations far above the band.")
+    archive(application, "salary", "Salary expectations far above the band.")
     application.refresh_from_db()
     assert application.stage == Stage.REJECTED
     assert application.rejected_reason == "Salary expectations far above the band."
+    assert application.rejected_reason_code == "salary"
 
 
 def test_archive_from_onboarded_is_a_conflict(application: Any) -> None:
     with pytest.raises(StageConflict):
-        archive(at_stage(application, Stage.ONBOARDED), "Too late")
+        archive(at_stage(application, Stage.ONBOARDED), "other", "Too late")
 
 
 def test_stage_change_cancels_the_pending_approval(

@@ -6,7 +6,7 @@ from django.db import models
 from django.db.models import F, Q
 
 from apps.accounts.models import User
-from apps.candidates.models import Application, Stage
+from apps.candidates.models import Application, RejectReason, Stage
 
 LOCATION_MAX_LENGTH = 500
 NOTE_MAX_LENGTH = 4000
@@ -141,6 +141,15 @@ class PlacementOutcome(models.TextChoices):
     LEFT = "left", "Left during guarantee"
 
 
+class LeaveReason(models.TextChoices):
+    """Why a hire left during the guarantee (ruling P17)."""
+
+    RESIGNED = "resigned", "Resigned"
+    LET_GO = "let_go", "Let go by the company"
+    PERFORMANCE = "performance", "Did not meet the job requirements"
+    OTHER = "other", "Other"
+
+
 class Placement(models.Model):
     """What happens after a hire: the start date, the guarantee clock and the payout."""
 
@@ -155,6 +164,8 @@ class Placement(models.Model):
     outcome = models.CharField(max_length=8, choices=PlacementOutcome.choices, blank=True)
     ended_on = models.DateField(null=True, blank=True)
     outcome_note = models.TextField(blank=True)
+    # Set only when the outcome is a leave.
+    leave_reason = models.CharField(max_length=16, choices=LeaveReason.choices, blank=True)
     reported_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -171,3 +182,46 @@ class Placement(models.Model):
 
     def __str__(self) -> str:
         return f"{self.start_date} · {self.application_id}"
+
+
+class StageActionKind(models.TextChoices):
+    """The workflow commands (`workflow.Action`) plus the approver's decision."""
+
+    MOVE_FORWARD = "move_forward", "Move forward"
+    SET_INTERVIEW = "set_interview", "Set interview"
+    NEXT_INTERVIEW = "next_interview", "Next interview"
+    REQUEST_APPROVAL = "request_approval", "Request approval"
+    OFFER = "offer", "Offer"
+    HIRE = "hire", "Mark hired"
+    ARCHIVE = "archive", "Archive"
+    DECIDE_APPROVAL = "decide_approval", "Decide approval"
+
+
+class StageAction(models.Model):
+    """One stage command as it ran: who, what the application looked like before, and where it
+    went. The `from_*` fields are what a revert writes back (ruling P3)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    application = models.ForeignKey(Application, on_delete=models.CASCADE, related_name="actions")
+    actor = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    kind = models.CharField(max_length=24, choices=StageActionKind.choices)
+    from_stage = models.CharField(max_length=16, choices=Stage.choices)
+    to_stage = models.CharField(max_length=16, choices=Stage.choices)
+    from_rejected_reason = models.TextField(blank=True)
+    from_rejected_reason_code = models.CharField(  # noqa: DJ001  (null = no code, as on Application)
+        max_length=16, choices=RejectReason.choices, null=True, blank=True
+    )
+    from_offer_expires_on = models.DateField(null=True, blank=True)
+    # The application's `stage_changed_at` right after the command: a revert needs it unchanged.
+    to_stage_changed_at = models.DateTimeField()
+    revertible = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reverted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("created_at",)
+
+    def __str__(self) -> str:
+        return f"{self.kind} · {self.from_stage} → {self.to_stage} · {self.application_id}"

@@ -1,16 +1,23 @@
 from collections.abc import Callable
+from datetime import UTC, date, datetime
+from typing import cast
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
-from apps.candidates.models import Stage
+from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
+from apps.companies.home import home_payload
 from apps.companies.models import Company
-from apps.jobs.models import Job, JobStatus
+from apps.hiring.tests.factories import PlacementFactory
+from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobCommentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -206,3 +213,171 @@ def test_home_active_jobs_carry_unanswered_questions(
         str(asked.pk): 2,
         str(quiet.pk): 0,
     }
+
+
+def test_home_stage_notes_and_guarantee_focus(
+    company: Company, company_admin: User, recruiter_profile: RecruiterProfile
+) -> None:
+    today = date(2026, 12, 7)
+    job = JobFactory(company=company, title="Senior Backend Engineer")
+    quiet = JobFactory(company=company, title="Data Analyst")
+    partner = RecruiterProfileFactory(nickname="Bluefin Search")
+    for member in (recruiter_profile, partner):
+        JobAssignment.objects.create(job=job, recruiter=member)
+    JobAssignment.objects.create(job=quiet, recruiter=partner)
+
+    def put(recruiter: RecruiterProfile, stage: str, **fields: object) -> Application:
+        application = cast(
+            Application,
+            ApplicationFactory(
+                job=job,
+                candidate=CandidateFactory(owner=recruiter),
+                recruiter=recruiter,
+                stage=stage,
+            ),
+        )
+        Application.objects.filter(pk=application.pk).update(**fields)
+        application.refresh_from_db()
+        return application
+
+    put(recruiter_profile, Stage.SHORTLISTED)
+    put(recruiter_profile, Stage.SHORTLISTED)
+    put(partner, Stage.SHORTLISTED)
+    put(partner, Stage.SCREEN, stage_changed_at=datetime(2026, 12, 2, 3, 0, tzinfo=UTC))
+    put(partner, Stage.SCREEN, stage_changed_at=datetime(2026, 12, 5, 3, 0, tzinfo=UTC))
+    put(recruiter_profile, Stage.INTERVIEW)
+    put(partner, Stage.INTERVIEW)
+    put(recruiter_profile, Stage.OFFER, offer_expires_on=date(2026, 12, 20))
+    put(recruiter_profile, Stage.OFFER, offer_expires_on=date(2026, 12, 12))
+    put(recruiter_profile, Stage.OFFER)
+    # Two placements in their guarantee: the one that ends first is the focus; a third passed.
+    later = put(partner, Stage.ONBOARDED)
+    sooner = put(recruiter_profile, Stage.ONBOARDED)
+    passed = put(recruiter_profile, Stage.ONBOARDED)
+    PlacementFactory(application=later, start_date=date(2026, 12, 1), guarantee_days=60)
+    PlacementFactory(application=sooner, start_date=date(2026, 11, 20), guarantee_days=30)
+    PlacementFactory(application=passed, start_date=date(2026, 9, 1), guarantee_days=30)
+
+    body = home_payload(company_admin, today)
+
+    assert body["stage_notes"] == {
+        "shortlisted_recruiters": 2,
+        "screen_longest_days": 5,
+        "interview_unscheduled": 2,
+        "offer_nearest_expiry": date(2026, 12, 12),
+        "onboarded_in_guarantee": 2,
+    }
+    assert body["guarantee_focus"] == {
+        "candidate_name": sooner.candidate.full_name,
+        "job_title": "Senior Backend Engineer",
+        "start_date": date(2026, 11, 20),
+        "guarantee_days": 30,
+        "guarantee_ends_on": date(2026, 12, 20),
+        "days_elapsed": 17,
+    }
+    by_nickname = {row["nickname"]: row for row in body["recruiters"]}
+    assert by_nickname["Bluefin Search"] == {
+        "id": partner.pk,
+        "nickname": "Bluefin Search",
+        "job_count": 2,
+        "cv_count": 5,
+        "interviewing": 1,
+        "offers": 0,
+    }
+    assert by_nickname[recruiter_profile.nickname]["job_count"] == 1
+    assert by_nickname[recruiter_profile.nickname]["offers"] == 3
+    assert body["recruiters"][0]["nickname"] == recruiter_profile.nickname  # most CVs first
+    rows = {row["title"]: row for row in body["active_jobs"]}
+    assert rows["Senior Backend Engineer"]["stage_counts"] == {
+        "shortlisted": 3,
+        "new": 0,
+        "screen": 2,
+        "interview": 2,
+        "offer": 3,
+        "onboarded": 3,
+        "rejected": 0,
+    }
+    assert rows["Senior Backend Engineer"]["recruiter_count"] == 2
+    assert rows["Senior Backend Engineer"]["needs_you"] is True
+    assert rows["Data Analyst"]["stage_counts"]["new"] == 0
+    assert rows["Data Analyst"]["recruiter_count"] == 1
+    assert rows["Data Analyst"]["needs_you"] is False
+
+
+def test_home_without_placements_has_no_focus(
+    client_for: Callable[[User], APIClient], company: Company, company_admin: User
+) -> None:
+    body = client_for(company_admin).get(HOME).json()
+
+    assert body["guarantee_focus"] is None
+    assert body["recruiters"] == []
+    assert body["stage_notes"] == {
+        "shortlisted_recruiters": 0,
+        "screen_longest_days": None,
+        "interview_unscheduled": 0,
+        "offer_nearest_expiry": None,
+        "onboarded_in_guarantee": 0,
+    }
+
+
+def test_home_active_job_rows_carry_their_guarantee(
+    company: Company, company_admin: User, recruiter_profile: RecruiterProfile
+) -> None:
+    today = date(2026, 12, 7)
+    job = JobFactory(company=company, title="With Hire")
+    JobFactory(company=company, title="Without")
+    later = ApplicationFactory(job=job, stage=Stage.ONBOARDED, recruiter=recruiter_profile)
+    sooner = ApplicationFactory(
+        job=job, stage=Stage.ONBOARDED, recruiter=recruiter_profile, candidate__full_name="Soon"
+    )
+    PlacementFactory(application=later, start_date=date(2026, 12, 1), guarantee_days=60)
+    PlacementFactory(application=sooner, start_date=date(2026, 11, 20), guarantee_days=30)
+
+    rows = {row["title"]: row for row in home_payload(company_admin, today)["active_jobs"]}
+
+    assert rows["With Hire"]["guarantee"] == {
+        "candidate_name": "Soon",
+        "days_left": 13,
+        "ends_on": date(2026, 12, 20),
+    }
+    assert rows["Without"]["guarantee"] is None
+
+
+def test_home_query_count_does_not_grow_with_jobs_or_applications(
+    client_for: Callable[[User], APIClient],
+    company: Company,
+    company_admin: User,
+    recruiter_profile: RecruiterProfile,
+) -> None:
+    client = client_for(company_admin)
+
+    def add_job(index: int) -> None:
+        job = JobFactory(company=company, title=f"Job {index}")
+        JobAssignment.objects.create(job=job, recruiter=recruiter_profile)
+        _application(job, recruiter_profile, Stage.NEW)
+        _application(job, recruiter_profile, Stage.INTERVIEW)
+        _application(job, recruiter_profile, Stage.OFFER)
+        hired = ApplicationFactory(
+            job=job,
+            candidate=CandidateFactory(owner=recruiter_profile),
+            recruiter=recruiter_profile,
+            stage=Stage.ONBOARDED,
+        )
+        PlacementFactory(application=hired, start_date=timezone.localdate(), guarantee_days=30)
+        JobCommentFactory(job=job, author=recruiter_profile.user)
+
+    def home_queries() -> int:
+        client.get(HOME)  # warm the session and caches
+        with CaptureQueriesContext(connection) as captured:
+            response = client.get(HOME)
+        assert response.status_code == 200
+        return len(captured)
+
+    add_job(0)
+    one_job = home_queries()
+    for index in range(1, 5):
+        add_job(index)
+    five_jobs = home_queries()
+
+    assert len(client.get(HOME).json()["active_jobs"]) == 5
+    assert five_jobs == one_job

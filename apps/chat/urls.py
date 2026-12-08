@@ -2,6 +2,7 @@ from django.urls import path
 
 from apps.chat.api import (
     ChannelListView,
+    ChannelMentionableView,
     ChannelMessagesView,
     ChannelReadView,
     ChannelRetrieveView,
@@ -15,6 +16,11 @@ urlpatterns = [
         "chat/channels/<uuid:pk>/messages",
         ChannelMessagesView.as_view(),
         name="chat-messages",
+    ),
+    path(
+        "chat/channels/<uuid:pk>/mentionable",
+        ChannelMentionableView.as_view(),
+        name="chat-mentionable",
     ),
     path(
         "chat/channels/<uuid:pk>/read",

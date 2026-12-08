@@ -230,3 +230,22 @@ def test_mark_paid_guards_amount_and_date() -> None:
         mark_paid(due, staff_user, Decimal(1), today + timedelta(days=1), "", today)
     due.refresh_from_db()
     assert due.paid_at is None
+
+
+def test_the_annotated_end_is_a_plain_date_like_the_python_rule() -> None:
+    from apps.hiring.placements import guarantee_ends_on, with_ends_on
+
+    row = PlacementFactory(start_date=date(2026, 10, 1), guarantee_days=60)
+    annotated = with_ends_on(Placement.objects.filter(pk=row.pk)).get()
+    assert type(annotated.ends_on) is date
+    assert annotated.ends_on == guarantee_ends_on(row) == date(2026, 11, 30)
+
+
+def test_days_left_is_one_rule_for_state_and_helper() -> None:
+    from apps.hiring.placements import days_left
+
+    today = date(2026, 11, 15)
+    assert (
+        days_left(date(2026, 11, 30), today) == placement_state(placement(), today).days_left == 15
+    )
+    assert days_left(date(2026, 11, 30), date(2026, 12, 5)) == 0

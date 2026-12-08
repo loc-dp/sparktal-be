@@ -2,9 +2,12 @@
 
 Views ask `available_actions` for the buttons and call the commands; a command that no
 longer fits the stage (someone else moved the candidate first) raises StageConflict.
+Every command logs a `StageAction` (apps/hiring/actions.py) in its transaction; `actor` is
+None only for scripts, and nobody can undo such an action.
 """
 
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from django.db import IntegrityError, models, transaction
@@ -13,10 +16,19 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
+from apps.hiring.actions import Snapshot, record_action, snapshot
 from apps.hiring.discussion import post_system_message
-from apps.hiring.models import ApprovalRequest, ApprovalStatus, Interview, InterviewFormat
+from apps.hiring.models import (
+    ApprovalRequest,
+    ApprovalStatus,
+    Interview,
+    InterviewFormat,
+    StageAction,
+    StageActionKind,
+)
 from apps.hiring.placements import create_placement
 from apps.jobs.access import can_view_job
+from apps.notifications.emitters import emit_stage_changed
 
 STAGE_MOVED = (
     "This candidate has moved on since you opened the page. Refresh to see where they are now."
@@ -84,23 +96,29 @@ def last_decline(application: Application) -> ApprovalRequest | None:
     )
 
 
-def available_actions(application: Application) -> list[Action]:
-    """Primary action first, then the secondary one, then Archive."""
-    stage = application.stage
+def stage_actions(stage: str, *, has_rounds: bool) -> list[Action]:
+    """What the stage offers, before the approval check: primary first, then the secondary
+    one, then Archive. `has_rounds` says an interview round exists, for the Interview stage."""
     if stage in APPLICANT_STAGES:
         actions = [Action.MOVE_FORWARD, Action.REQUEST_APPROVAL]
     elif stage == Stage.SCREEN:
         actions = [Action.SET_INTERVIEW, Action.REQUEST_APPROVAL]
     elif stage == Stage.INTERVIEW:
-        has_rounds = application.interviews.exists()
         actions = [Action.NEXT_INTERVIEW if has_rounds else Action.SET_INTERVIEW, Action.OFFER]
     elif stage == Stage.OFFER:
         actions = [Action.HIRE]
     else:
         return []
+    return [*actions, Action.ARCHIVE]
+
+
+def available_actions(application: Application) -> list[Action]:
+    """Primary action first, then the secondary one, then Archive."""
+    has_rounds = application.stage == Stage.INTERVIEW and application.interviews.exists()
+    actions = stage_actions(application.stage, has_rounds=has_rounds)
     if Action.REQUEST_APPROVAL in actions and pending_approval(application) is not None:
         actions.remove(Action.REQUEST_APPROVAL)
-    return [*actions, Action.ARCHIVE]
+    return actions
 
 
 def _locked(application_id: UUID) -> Application:
@@ -118,40 +136,66 @@ def cancel_pending_approvals(application: Application) -> None:
     )
 
 
-def _move(application: Application, stage: str) -> None:
-    application.move_to(stage)
+def _move(application: Application, stage: str, **fields: Any) -> None:
+    application.move_to(stage, **fields)
     cancel_pending_approvals(application)
 
 
-def move_forward(application: Application) -> None:
+def _log(application: Application, actor: User | None, kind: str, before: Snapshot) -> StageAction:
+    """`record_action`, then tell the recruiter when the stage changed."""
+    action = record_action(application, actor, kind, before)
+    emit_stage_changed(action)
+    return action
+
+
+def move_forward(application: Application, actor: User | None = None) -> StageAction:
     with transaction.atomic():
         current = _locked(application.pk)
         _require(current, Action.MOVE_FORWARD)
+        before = snapshot(current)
         _move(current, Stage.SCREEN)
+        return _log(current, actor, Action.MOVE_FORWARD, before)
 
 
-def make_offer(application: Application) -> None:
+def make_offer(
+    application: Application, expires_on: date | None = None, actor: User | None = None
+) -> StageAction:
+    """Move to Offer, with the date the offer lapses when the company gives one."""
     with transaction.atomic():
         current = _locked(application.pk)
         _require(current, Action.OFFER)
-        _move(current, Stage.OFFER)
+        before = snapshot(current)
+        _move(current, Stage.OFFER, offer_expires_on=expires_on)
+        return _log(current, actor, Action.OFFER, before)
 
 
-def mark_hired(application: Application, start_date: date) -> None:
+def mark_hired(
+    application: Application, start_date: date, actor: User | None = None
+) -> StageAction:
     with transaction.atomic():
         current = _locked(application.pk)
         _require(current, Action.HIRE)
+        before = snapshot(current)
         # Before the move, so a start date out of range leaves the stage where it was.
         create_placement(current, start_date, timezone.localdate())
         _move(current, Stage.ONBOARDED)
+        return _log(current, actor, Action.HIRE, before)
 
 
-def archive(application: Application, reason: str) -> None:
+def archive(
+    application: Application, reason_code: str, reason: str = "", actor: User | None = None
+) -> StageAction:
+    """Reject with a code and, for `other` always, the words the recruiter will read.
+
+    The returned action's `application` is the archived row.
+    """
     with transaction.atomic():
         current = _locked(application.pk)
         _require(current, Action.ARCHIVE)
-        current.reject(reason)
+        before = snapshot(current)
+        current.reject(reason, reason_code)
         cancel_pending_approvals(current)
+        return _log(current, actor, Action.ARCHIVE, before)
 
 
 def interview_summary(interview: Interview) -> str:
@@ -179,6 +223,7 @@ def schedule_interview(
     with transaction.atomic():
         current = _locked(application.pk)
         _require(current, Action.SET_INTERVIEW, Action.NEXT_INTERVIEW)
+        before = snapshot(current)
         last = current.interviews.aggregate(last=Max("round"))["last"] or 0
         interview = Interview.objects.create(
             application=current,
@@ -189,9 +234,11 @@ def schedule_interview(
             location=location,
             created_by=created_by,
         )
+        kind = Action.NEXT_INTERVIEW if last else Action.SET_INTERVIEW
         if current.stage != Stage.INTERVIEW:
             _move(current, Stage.INTERVIEW)
         post_system_message(current, interview_summary(interview))
+        _log(current, created_by, kind, before)
     return interview
 
 
@@ -211,7 +258,7 @@ def request_approval(
         _require(current, Action.REQUEST_APPROVAL)
         try:
             with transaction.atomic():
-                return ApprovalRequest.objects.create(
+                approval = ApprovalRequest.objects.create(
                     application=current,
                     requested_by=requested_by,
                     approver=approver,
@@ -220,6 +267,9 @@ def request_approval(
                 )
         except IntegrityError as error:
             raise StageConflict(ALREADY_PENDING) from error
+        # Logged although the stage stays: an undo of an earlier move must not strand it.
+        _log(current, requested_by, Action.REQUEST_APPROVAL, snapshot(current))
+        return approval
 
 
 def decide_approval(approval: ApprovalRequest, *, approve: bool, note: str) -> None:
@@ -231,9 +281,11 @@ def decide_approval(approval: ApprovalRequest, *, approve: bool, note: str) -> N
             raise StageConflict(ALREADY_DECIDED)
         if application.stage != current.stage or current.stage not in APPROVED_NEXT:
             raise StageConflict(STAGE_MOVED)
+        before = snapshot(application)
         current.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.DECLINED
         current.decision_note = note
         current.decided_at = timezone.now()
         current.save(update_fields=["status", "decision_note", "decided_at"])
         if approve:
             _move(application, APPROVED_NEXT[Stage(current.stage)])
+        _log(application, current.approver, StageActionKind.DECIDE_APPROVAL, before)

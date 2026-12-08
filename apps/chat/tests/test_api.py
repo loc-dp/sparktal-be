@@ -284,6 +284,7 @@ def test_channel_payload_has_no_kind_or_can_post(
             "company",
             "recruiter",
             "unread_count",
+            "counterpart_read_at",
             "last_message_at",
             "last_message",
         }
@@ -568,6 +569,7 @@ def test_retrieve_returns_an_unlisted_thread(
             "company",
             "recruiter",
             "unread_count",
+            "counterpart_read_at",
             "last_message_at",
             "last_message",
         }

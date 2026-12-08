@@ -63,6 +63,10 @@ def test_list_returns_the_contract_fields_newest_first(
         "stage_changed_at",
         "is_duplicate",
         "cv_filename",
+        "rejected_reason_code",
+        "offer_expires_on",
+        "duplicate_owner",
+        "duplicate_review_requested_at",
     }
     assert set(row["candidate"]) == {"full_name", "current_title"}
     assert set(row["recruiter"]) == {"id", "nickname"}

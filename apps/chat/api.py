@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any, cast
 
 from django.db import transaction
@@ -11,18 +12,22 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import User
+from apps.accounts.models import User, UserKind
+from apps.accounts.staff import is_sparktal_staff
 from apps.chat.access import (
     can_access_channel,
     channels_listed_for,
     channels_visible_to,
+    with_counterpart_read,
     with_unread_count,
 )
 from apps.chat.events import broadcast_message
-from apps.chat.models import Channel, ChannelRead, Message
+from apps.chat.mentions import announce, mentionable
+from apps.chat.models import Channel, ChannelRead, Message, MessageKind
 from apps.chat.serializers import (
     LATEST_MESSAGE,
     ChannelSerializer,
+    MentionableSerializer,
     MessageCreateSerializer,
     MessagePageSerializer,
     MessageSerializer,
@@ -30,7 +35,10 @@ from apps.chat.serializers import (
     ReadSerializer,
 )
 from apps.core.http import content_disposition
+from apps.hiring.discussion import post_system_message
 
+# Stored in English, like every system line; the frontend translates it.
+OPS_JOINED = "Sparktal Ops joined"
 MAX_PAGE = 50
 DEFAULT_PAGE = 30
 CHANNEL_QS_HINTS = ("job", "job__company", "recruiter", "application__candidate")
@@ -67,8 +75,16 @@ def page_limit(request: Request) -> int:
     return value
 
 
-def message_page(request: Request, queryset: QuerySet[Message]) -> dict[str, Any]:
-    """One window of messages, oldest first, and whether older ones exist."""
+def counterpart_read_at(channel: Channel, user: User) -> datetime | None:
+    """When the other side last opened `channel`, for `user` (see `with_counterpart_read`)."""
+    row = with_counterpart_read(Channel.objects.filter(pk=channel.pk), user).get()
+    return cast(datetime | None, getattr(row, "counterpart_read_at"))  # noqa: B009
+
+
+def message_page(request: Request, channel: Channel) -> dict[str, Any]:
+    """One window of the thread's messages, oldest first, whether older ones exist, and when the
+    other side last read the thread."""
+    queryset = channel.messages.all()
     limit = page_limit(request)
     queryset = queryset.select_related(*MESSAGE_QS_HINTS)
     before = request.query_params.get("before")
@@ -80,6 +96,7 @@ def message_page(request: Request, queryset: QuerySet[Message]) -> dict[str, Any
     return {
         "results": MessageSerializer(page, many=True, context={"request": request}).data,
         "has_more": len(window) > limit,
+        "counterpart_read_at": counterpart_read_at(channel, cast(User, request.user)),
     }
 
 
@@ -91,7 +108,7 @@ def channel_rows(queryset: QuerySet[Channel], user: User) -> QuerySet[Channel]:
         "-created_at", "-id"
     )
     return (
-        with_unread_count(queryset, user)
+        with_counterpart_read(with_unread_count(queryset, user), user)
         .select_related(*CHANNEL_QS_HINTS)
         .prefetch_related(Prefetch("messages", queryset=newest[:1], to_attr=LATEST_MESSAGE))
     )
@@ -132,6 +149,17 @@ class ChannelRetrieveView(APIView):
         return Response(ChannelSerializer(row, context={"request": request}).data)
 
 
+def announce_ops_joined(channel: Channel) -> None:
+    """The first time ops writes in a thread, put the "Sparktal Ops joined" line before it, so
+    both sides see who arrived. The channel row is locked, so two first posts make one line."""
+    locked = Channel.objects.select_for_update().get(pk=channel.pk)
+    ops_wrote = Message.objects.filter(
+        channel=locked, kind=MessageKind.USER, author__kind=UserKind.STAFF
+    ).exists()
+    if not ops_wrote and locked.application is not None:
+        post_system_message(locked.application, OPS_JOINED)
+
+
 @extend_schema_view(
     get=extend_schema(
         tags=["chat"],
@@ -149,7 +177,7 @@ class ChannelRetrieveView(APIView):
 class ChannelMessagesView(APIView):
     def get(self, request: Request, pk: Any) -> Response:
         channel = get_channel_or_404(request, pk)
-        return Response(message_page(request, channel.messages.all()))
+        return Response(message_page(request, channel))
 
     def post(self, request: Request, pk: Any) -> Response:
         channel = get_channel_or_404(request, pk)
@@ -157,11 +185,37 @@ class ChannelMessagesView(APIView):
             data=request.data, context={"request": request, "channel": channel}
         )
         serializer.is_valid(raise_exception=True)
-        message = serializer.save()
-        transaction.on_commit(lambda: broadcast_message(message))
+        with transaction.atomic():
+            if is_sparktal_staff(request.user):
+                announce_ops_joined(channel)
+            message = serializer.save()
+            # The message reaches the sockets before the notification about it does.
+            transaction.on_commit(lambda: broadcast_message(message), robust=True)
+            announce(message, channel)
         return Response(
             MessageSerializer(message, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
+        )
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["chat"],
+        operation_id="chat_channels_mentionable_list",
+        responses=MentionableSerializer(many=True),
+    )
+)
+class ChannelMentionableView(APIView):
+    """The company people a message in this thread may @-mention: those who can see the job,
+    but not the caller. Ops never shows up. A headhunter cannot mention, so gets a 404."""
+
+    def get(self, request: Request, pk: Any) -> Response:
+        user = cast(User, request.user)
+        channel = get_channel_or_404(request, pk)
+        if user.kind == UserKind.RECRUITER:
+            raise Http404
+        return Response(
+            MentionableSerializer(mentionable(channel.job, excluding=user), many=True).data
         )
 
 

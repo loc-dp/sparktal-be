@@ -10,6 +10,7 @@ from django.utils import timezone
 from phonenumber_field.modelfields import PhoneNumberField
 from simple_history.models import HistoricalRecords
 
+from apps.accounts.models import User
 from apps.candidates.duplicates import identity_hashes
 from apps.candidates.parsing import MAX_YEARS
 from apps.companies.models import Location
@@ -25,6 +26,15 @@ class Stage(models.TextChoices):
     OFFER = "offer", "Offer"
     ONBOARDED = "onboarded", "Onboarded"
     REJECTED = "rejected", "Rejected"
+
+
+class RejectReason(models.TextChoices):
+    EXPERIENCE = "experience", "Lacks the main experience"
+    SALARY = "salary", "Salary outside the band"
+    LOCATION = "location", "Wrong location"
+    BETTER_FIT = "better_fit", "A better-fit candidate is already in"
+    OTHER = "other", "Other reason"
+    DUPLICATE = "duplicate", "Duplicate submission"
 
 
 SEARCH_CONFIG = "simple"
@@ -117,6 +127,12 @@ class Application(models.Model):
     submitted_at = models.DateTimeField(default=timezone.now)
     stage_changed_at = models.DateTimeField(default=timezone.now)
     rejected_reason = models.TextField(blank=True)
+    # Null, not "", means nobody gave a code: rows rejected before codes existed, and recruiters
+    # rejecting by hand.
+    rejected_reason_code = models.CharField(  # noqa: DJ001
+        max_length=16, choices=RejectReason.choices, null=True, blank=True
+    )
+    offer_expires_on = models.DateField(null=True, blank=True)
     is_duplicate = models.BooleanField(default=False)
     duplicate_of = models.ForeignKey(
         "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="duplicates"
@@ -125,6 +141,10 @@ class Application(models.Model):
     motivation = models.TextField(blank=True)
     other_notes = models.TextField(blank=True)
     consultant_note = models.TextField(blank=True)
+    duplicate_review_requested_at = models.DateTimeField(null=True, blank=True)
+    duplicate_review_requested_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
 
     history = HistoricalRecords()
 
@@ -137,16 +157,22 @@ class Application(models.Model):
     def __str__(self) -> str:
         return f"{self.candidate.full_name} → {self.job.title}"
 
-    def move_to(self, stage: str) -> None:
+    def move_to(self, stage: str, **fields: Any) -> None:
+        """Change the stage in one save, together with any `fields` that belong to the move."""
         self.stage = stage
         self.stage_changed_at = timezone.now()
-        self.save(update_fields=["stage", "stage_changed_at"])
+        for name, value in fields.items():
+            setattr(self, name, value)
+        self.save(update_fields=["stage", "stage_changed_at", *fields])
 
-    def reject(self, reason: str) -> None:
+    def reject(self, reason: str, code: str | None = None) -> None:
         self.stage = Stage.REJECTED
         self.rejected_reason = reason
+        self.rejected_reason_code = code
         self.stage_changed_at = timezone.now()
-        self.save(update_fields=["stage", "rejected_reason", "stage_changed_at"])
+        self.save(
+            update_fields=["stage", "rejected_reason", "rejected_reason_code", "stage_changed_at"]
+        )
 
 
 class CvParseStatus(models.TextChoices):

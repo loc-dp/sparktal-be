@@ -5,6 +5,7 @@ from django.db.models import (
     DateTimeField,
     Exists,
     IntegerField,
+    Max,
     OuterRef,
     Q,
     QuerySet,
@@ -14,6 +15,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 
 from apps.accounts.models import User, UserKind
+from apps.accounts.staff import is_sparktal_staff, staff_users
 from apps.chat.models import Channel, ChannelRead, Message, MessageKind
 from apps.jobs.access import can_view_job, jobs_visible_to, members_who_can_view
 
@@ -26,11 +28,13 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 def channels_visible_to(user: User | None) -> QuerySet[Channel]:
     """Candidate channels only. A headhunter: their own (one exists only because they submitted
-    that CV, so it stays theirs after they leave the job). Anyone else: those of the jobs they
-    can see."""
+    that CV, so it stays theirs after they leave the job). Ops: every one. Anyone else: those of
+    the jobs they can see."""
     if user is None or not user.is_authenticated:
         return Channel.objects.none()
     candidate_threads = Channel.objects.filter(application__isnull=False)
+    if is_sparktal_staff(user):
+        return candidate_threads
     if user.kind == UserKind.RECRUITER:
         return candidate_threads.filter(recruiter__user=user)
     return candidate_threads.filter(job__in=jobs_visible_to(user))
@@ -48,6 +52,8 @@ def can_access_channel(user: User | None, channel: Channel) -> bool:
     """`channels_visible_to` for one row: False for any general channel."""
     if user is None or not user.is_authenticated or channel.application_id is None:
         return False
+    if is_sparktal_staff(user):
+        return True
     if user.kind == UserKind.RECRUITER:
         return channel.recruiter.user_id == user.pk
     return can_view_job(user, channel.job)
@@ -62,10 +68,20 @@ def can_post_to_channel(user: User | None, channel: Channel) -> bool:
 def channel_audience(channel: Channel) -> list[User]:
     """Who gets a socket event for a message in `channel`: everyone who may open it, so nobody
     for a general channel. The company side is `members_who_can_view` (one query, active people
-    only); the headhunter side is the thread's own headhunter."""
+    only); the headhunter side is the thread's own headhunter; ops is whoever has written in the
+    thread (an ops account that has not joined it gets no events)."""
     if channel.application_id is None:
         return []
     audience = members_who_can_view(channel.job)
+    audience.extend(
+        staff_users()
+        .filter(
+            pk__in=Message.objects.filter(channel=channel, kind=MessageKind.USER).values(
+                "author_id"
+            )
+        )
+        .order_by("full_name", "pk")
+    )
     recruiter_user = channel.recruiter.user
     if recruiter_user.is_active and can_access_channel(recruiter_user, channel):
         audience.append(recruiter_user)
@@ -103,3 +119,33 @@ def with_unread_count(queryset: QuerySet[Channel], user: User) -> QuerySet[Chann
     return queryset.annotate(
         unread_count=Coalesce(Subquery(unread, output_field=IntegerField()), Value(0))
     )
+
+
+def with_counterpart_read(queryset: QuerySet[Channel], user: User) -> QuerySet[Channel]:
+    """Annotate `counterpart_read_at`: when the other side last opened the thread.
+
+    A company viewer gets the headhunter's own `last_read_at`; a headhunter gets the latest of
+    the company people's. Ops has no counterpart, so null. A message is "seen" when its
+    `created_at` is at or before this moment.
+    """
+    field = DateTimeField(null=True)
+    read: Subquery | Value
+    if user.kind == UserKind.COMPANY:
+        read = Subquery(
+            ChannelRead.objects.filter(
+                channel=OuterRef("pk"), user_id=OuterRef("recruiter__user_id")
+            ).values("last_read_at")[:1],
+            output_field=field,
+        )
+    elif user.kind == UserKind.RECRUITER:
+        read = Subquery(
+            ChannelRead.objects.filter(channel=OuterRef("pk"), user__kind=UserKind.COMPANY)
+            .order_by()
+            .values("channel")
+            .annotate(latest=Max("last_read_at"))
+            .values("latest"),
+            output_field=field,
+        )
+    else:
+        read = Value(None, output_field=field)
+    return queryset.annotate(counterpart_read_at=read)

@@ -154,3 +154,19 @@ def test_overview_counts_unanswered(
     JobCommentFactory()  # another job's
 
     assert client_for(company_ta).get(url).json()["unanswered_questions"] == 2
+
+
+def test_overview_new_applicants_leave_out_a_duplicate_under_sparktal_review(
+    client_for: ClientFor, company_ta: User, job_with_pipeline: Any
+) -> None:
+    ApplicationFactory(
+        job=job_with_pipeline,
+        stage=Stage.NEW,
+        candidate__full_name="Hold For Sparktal",
+        is_duplicate=True,
+        duplicate_review_requested_at=timezone.now(),
+    )
+
+    body = client_for(company_ta).get(f"/api/v1/jobs/{job_with_pipeline.id}/overview").json()
+
+    assert [row["candidate_name"] for row in body["new_applicants"]] == ["Bùi Anh Tuấn"]

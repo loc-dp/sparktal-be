@@ -49,8 +49,10 @@ services:
     image: redis:8.10
     mem_limit: ${REDIS_MEM_LIMIT:-256m}
     # Chat and the Celery queue live here. Append-only keeps queued work across a restart.
-    # noeviction: a full Redis refuses writes instead of silently dropping queued tasks.
-    command: redis-server --appendonly yes --maxmemory 200mb --maxmemory-policy noeviction
+    # volatile-lru: when full, Redis drops keys that have a TTL (cache, throttle counters, task
+    # results, channel groups) and never the Celery queue lists, which have none. noeviction would
+    # make every throttled API request fail once full.
+    command: redis-server --appendonly yes --maxmemory 200mb --maxmemory-policy volatile-lru
     volumes:
       - redisdata:/data
     healthcheck:

@@ -10,7 +10,7 @@
 # once CI passes on main. DEPLOY_HOST and DEPLOY_SSH_KEY point it at another box.
 set -euo pipefail
 
-HOST="${DEPLOY_HOST:-root@104.237.11.190}"
+HOST="${DEPLOY_HOST:-deploy@104.237.11.190}"
 KEY="${DEPLOY_SSH_KEY:-$HOME/.ssh/id_ed25519_vpsdime}"
 DIR=/srv/sparktal/sparktal-be
 IMAGE=sparktal-be:prod

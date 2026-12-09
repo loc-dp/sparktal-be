@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Deploy the API, worker and beat to the STAGING stack on the same VPS as production
-# (api.stg.sparktal.com). Like scripts/deploy.sh it builds the image here and ships it over SSH,
-# but the commit does not have to be pushed: staging exists to try work before it reaches main
-# on GitHub. compose.prod.yaml is copied from the commit; .env.production and compose.vps.yaml
-# in $DIR are staging's own and never leave the VPS.
+# (https://stg-app.sparktal.com, under /api, /_allauth, /ws, /admin and /static). Like
+# scripts/deploy.sh it builds the image here and ships it over SSH, but the commit does not
+# have to be pushed: staging exists to try work before it reaches main on GitHub.
+# compose.prod.yaml is copied from the commit; .env.production and compose.vps.yaml in $DIR
+# are staging's own and never leave the VPS.
 #
 #   scripts/deploy-staging.sh             deploy HEAD
 #   scripts/deploy-staging.sh <commit>    deploy that commit
@@ -13,7 +14,7 @@
 # Copy the production database into it with scripts/staging-copy-prod-db.sh.
 set -euo pipefail
 
-HOST="${DEPLOY_HOST:-root@104.237.11.190}"
+HOST="${DEPLOY_HOST:-deploy@104.237.11.190}"
 KEY="${DEPLOY_SSH_KEY:-$HOME/.ssh/id_ed25519_vpsdime}"
 DIR=/srv/sparktal-stg/sparktal-be
 IMAGE=sparktal-be:stg

@@ -212,6 +212,7 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+EMAIL_ALLOWED_RECIPIENTS: list[str] = []
 DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", default="Sparktal <no-reply@sparktal.com>")
 # Sparktal ops: told when a posted job waits for distribution and when a live job is edited.
 SPARKTAL_OPS_EMAIL = env.str("SPARKTAL_OPS_EMAIL", default="long.mai@sparktal.com")
@@ -308,3 +309,10 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": "INFO"},
 }
+
+# Staging only (`manage.py scrub_staging`, scripts/staging-copy-prod-db.sh): the scrub refuses to
+# run unless this is true, so a production env, which never sets it, cannot be scrubbed.
+STAGING_SCRUB_ALLOWED: bool = env.bool("STAGING_SCRUB_ALLOWED", default=False)
+# People who keep their real email on staging and sign in with STAGING_STAFF_PASSWORD.
+STAGING_KEEP_EMAILS: list[str] = env.list("STAGING_KEEP_EMAILS", default=[])
+STAGING_STAFF_PASSWORD: str = env.str("STAGING_STAFF_PASSWORD", default="")

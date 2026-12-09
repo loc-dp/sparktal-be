@@ -21,9 +21,11 @@ permissions:
 jobs:
   deploy:
     # Only CI runs started by a push to main in this repository: `branches: [main]` above
-    # matches the branch name alone, which a pull request from a fork could also carry.
+    # matches the branch name alone, which a pull request from a fork could also carry. A manual
+    # run must also be started from main: from any other branch it would run that branch's copy
+    # of this file on the runner that holds the VPS key.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -34,6 +36,9 @@ jobs:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       # Full history: the script checks the commit is on origin/main.
+      # Credentials stay in .git/config on purpose: scripts/deploy.sh runs `git fetch origin main`
+      # and the repository is private. The token is read-only (permissions above) and dies with
+      # the job.
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}

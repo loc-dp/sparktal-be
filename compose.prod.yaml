@@ -24,9 +24,12 @@ x-app: &app
     CACHE_URL: redis://redis:6379/1
   restart: unless-stopped
 
+# Memory caps: the 4GB VPS has no swap, so one runaway container must be killed alone rather
+# than the kernel picking a victim (Postgres included). Staging's compose.vps.yaml overrides them.
 services:
   postgres:
     image: postgres:18-trixie
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -44,8 +47,10 @@ services:
 
   redis:
     image: redis:8.10
+    mem_limit: ${REDIS_MEM_LIMIT:-256m}
     # Chat and the Celery queue live here. Append-only keeps queued work across a restart.
-    command: redis-server --appendonly yes
+    # noeviction: a full Redis refuses writes instead of silently dropping queued tasks.
+    command: redis-server --appendonly yes --maxmemory 200mb --maxmemory-policy noeviction
     volumes:
       - redisdata:/data
     healthcheck:
@@ -57,6 +62,7 @@ services:
 
   migrate:
     <<: *app
+    mem_limit: ${MIGRATE_MEM_LIMIT:-512m}
     command: python manage.py migrate --noinput
     restart: "no"
     depends_on:
@@ -65,6 +71,7 @@ services:
 
   api:
     <<: *app
+    mem_limit: ${API_MEM_LIMIT:-768m}
     ports:
       # Loopback only: the reverse proxy is the one public entrance.
       - "127.0.0.1:${API_PORT:-8000}:8000"
@@ -90,6 +97,7 @@ services:
 
   worker:
     <<: *app
+    mem_limit: ${WORKER_MEM_LIMIT:-1g}
     command: celery -A config worker -l info
     depends_on:
       migrate:
@@ -99,6 +107,7 @@ services:
 
   beat:
     <<: *app
+    mem_limit: ${BEAT_MEM_LIMIT:-256m}
     # Fires CELERY_BEAT_SCHEDULE (the export and CV/JD-parse purges); the worker runs them.
     command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
     depends_on:

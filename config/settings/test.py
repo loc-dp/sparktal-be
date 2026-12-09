@@ -5,6 +5,7 @@ from .base import *  # noqa: F403
 from .base import MIDDLEWARE
 
 DEBUG = False
+API_DOCS_ENABLED = False
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 MEDIA_ROOT = Path(tempfile.mkdtemp(prefix="sparktal-test-media-"))

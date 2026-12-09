@@ -1,15 +1,10 @@
 import re
 from typing import Any
 
-from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
-from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.accounts.models import User, UserKind
 from apps.companies.models import Company, Office
 from apps.companies.serializers import absolute_file_url
 from apps.jobs.bounty import CommissionReadFields
@@ -20,8 +15,6 @@ from apps.recruiters.models import RecruiterProfile
 NICKNAME_RE = re.compile(r"^(?!.*_)[\w &.\-]{3,60}$", re.UNICODE)
 NICKNAME_MESSAGE = "Use 3 to 60 characters: letters, numbers, spaces, & . -"
 NICKNAME_TAKEN = "That nickname is taken."
-EMAIL_TAKEN = "An account with this email already exists."
-TERMS_MESSAGE = "Accept the marketplace rules to continue."
 MAX_EXPERTISE = 5
 
 
@@ -48,63 +41,6 @@ def clean_expertise(value: list[str]) -> list[str]:
     if any(item not in allowed for item in value):
         raise serializers.ValidationError("Pick areas from the list.")
     return value
-
-
-class SignupSerializer(serializers.Serializer[RecruiterProfile]):
-    email = serializers.EmailField()
-    full_name = serializers.CharField(max_length=120)
-    nickname = serializers.CharField(max_length=60)
-    password = serializers.CharField(write_only=True)
-    agreed_terms = serializers.BooleanField()
-
-    def validate_email(self, value: str) -> str:
-        if User.objects.filter(email__iexact=value).exists():
-            raise serializers.ValidationError(EMAIL_TAKEN)
-        return value.lower()
-
-    def validate_nickname(self, value: str) -> str:
-        candidate = clean_nickname(value)
-        if not nickname_is_free(candidate):
-            raise serializers.ValidationError(NICKNAME_TAKEN)
-        return candidate
-
-    def validate_password(self, value: str) -> str:
-        try:
-            validate_password(value)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(list(error.messages)) from error
-        return value
-
-    def validate_agreed_terms(self, value: bool) -> bool:
-        if not value:
-            raise serializers.ValidationError(TERMS_MESSAGE)
-        return value
-
-    @transaction.atomic
-    def create(self, validated_data: dict[str, Any]) -> RecruiterProfile:
-        now = timezone.now()
-        try:
-            # A savepoint: losing the race below must leave this transaction usable.
-            with transaction.atomic():
-                user = User.objects.create_user(
-                    email=validated_data["email"],
-                    password=validated_data["password"],
-                    full_name=validated_data["full_name"],
-                    kind=UserKind.RECRUITER,
-                )
-        except IntegrityError as exc:  # another signup took the address after `validate_email`
-            raise serializers.ValidationError({"email": [EMAIL_TAKEN]}) from exc
-        try:
-            # The same for the nickname; the account above goes with this transaction.
-            with transaction.atomic():
-                return RecruiterProfile.objects.create(
-                    user=user,
-                    nickname=validated_data["nickname"],
-                    agreed_terms_at=now,
-                    submitted_at=now,
-                )
-        except IntegrityError as exc:  # another signup took it after `validate_nickname`
-            raise serializers.ValidationError({"nickname": [NICKNAME_TAKEN]}) from exc
 
 
 class RecruiterProfileSerializer(serializers.ModelSerializer[RecruiterProfile]):
@@ -143,16 +79,6 @@ class RecruiterProfileSerializer(serializers.ModelSerializer[RecruiterProfile]):
         if len(value) > 600:
             raise serializers.ValidationError("Keep your bio under 600 characters.")
         return value
-
-
-class SignupResultSerializer(serializers.Serializer[Any]):
-    id = serializers.UUIDField()
-    nickname = serializers.CharField()
-    status = serializers.CharField()
-
-
-class NicknameCheckSerializer(serializers.Serializer[Any]):
-    available = serializers.BooleanField()
 
 
 class RecruiterJobSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):

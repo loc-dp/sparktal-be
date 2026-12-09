@@ -28,7 +28,7 @@ x-app: &app
 # than the kernel picking a victim (Postgres included). Staging's compose.vps.yaml overrides them.
 services:
   postgres:
-    image: postgres:18-trixie
+    image: postgres:18-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -46,7 +46,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8.10
+    image: redis:8.10@sha256:2c2dff791878316e3b083188be0d578423b24813cdda5de0e80ea4f7b3e6bfd6
     mem_limit: ${REDIS_MEM_LIMIT:-256m}
     # Chat and the Celery queue live here. Append-only keeps queued work across a restart.
     # volatile-lru: when full, Redis drops keys that have a TTL (cache, throttle counters, task
@@ -101,6 +101,13 @@ services:
     <<: *app
     mem_limit: ${WORKER_MEM_LIMIT:-1g}
     command: celery -A config worker -l info
+    healthcheck:
+      # A broker round trip: the worker answers a ping only when its main loop is alive.
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -112,6 +119,15 @@ services:
     mem_limit: ${BEAT_MEM_LIMIT:-256m}
     # Fires CELERY_BEAT_SCHEDULE (the export and CV/JD-parse purges); the worker runs them.
     command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+    healthcheck:
+      # The schedule is a SQLite shelve in WAL mode: the main file's mtime never moves, the -wal
+      # and -shm files change each time a task is sent. The longest gap in CELERY_BEAT_SCHEDULE is
+      # 30 minutes (:07 -> :37), so 45 leaves room; a beat that stopped sending goes stale.
+      test: ["CMD-SHELL", "find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -mmin -45 | grep -q ."]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully

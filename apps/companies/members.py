@@ -222,6 +222,10 @@ def remove_member(membership: CompanyMembership, *, actor: User) -> None:
     membership.delete()
     user.is_active = False
     user.save(update_fields=["is_active"])
+    # A removed member is out now: sessions end here, and open chat sockets close once the removal
+    # is saved. Best effort: the removal stands even if the channel layer is down.
+    end_sessions(user)
+    transaction.on_commit(partial(close_sockets, user), robust=True)
 
 
 @transaction.atomic

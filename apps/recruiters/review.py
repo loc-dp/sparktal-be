@@ -4,10 +4,14 @@ The ops portal and the Django admin both decide through here, so the same rules 
 email apply whichever way Sparktal reviews.
 """
 
+from functools import partial
+
 from django.db import transaction
 from rest_framework.exceptions import APIException, ValidationError
 
 from apps.accounts.models import User
+from apps.accounts.sessions import end_sessions
+from apps.chat.events import close_sockets
 from apps.recruiters.emails import send_review_result
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
@@ -58,5 +62,9 @@ def reject_recruiter(profile: RecruiterProfile, *, by: User, note: str) -> Recru
             {"detail": "This recruiter is already rejected.", "code": "recruiter_already_rejected"}
         )
     locked.reject(by, note)
+    # A rejected recruiter is out now: their sessions end here, and their open chat sockets close
+    # once the rejection is saved (best effort: the rejection stands if the channel layer is down).
+    end_sessions(locked.user)
+    transaction.on_commit(partial(close_sockets, locked.user), robust=True)
     transaction.on_commit(lambda: send_review_result(locked))
     return locked

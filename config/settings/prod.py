@@ -7,6 +7,8 @@ from .base import *  # noqa: F403
 from .base import INSTALLED_APPS, STORAGES, USE_S3, env
 
 DEBUG = False
+# base derives this from DJANGO_DEBUG; production stays off unless API_DOCS_ENABLED says otherwise.
+API_DOCS_ENABLED = env.bool("API_DOCS_ENABLED", default=False)
 
 # daphne only swaps in its own runserver during development, and it is a dev dependency.
 INSTALLED_APPS = [app for app in INSTALLED_APPS if app != "daphne"]

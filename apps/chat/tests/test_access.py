@@ -24,7 +24,7 @@ from apps.companies.tests.factories import CompanyMembershipFactory
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.conftest import TeamWorld, team_world  # noqa: F401  (team_world: the fixture)
 from apps.jobs.tests.factories import JobFactory, add_viewer, remove_viewer
-from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
@@ -336,3 +336,54 @@ def test_audience_query_count_is_constant(
         ).user
         add_viewer(world.job_a, member)
     assert audience_size() == few + 6
+
+
+# --- Only an approved headhunter reaches chat.
+
+
+def _owned_thread(company: Company, profile: RecruiterProfile) -> Channel:
+    return _submitted(JobFactory(company=company), profile).channel
+
+
+@pytest.mark.parametrize("status", [RecruiterStatus.REJECTED, RecruiterStatus.PENDING])
+def test_unapproved_recruiter_sees_no_channels(
+    company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User, status: str
+) -> None:
+    _owned_thread(company, recruiter_profile)
+    RecruiterProfile.objects.filter(pk=recruiter_profile.pk).update(status=status)
+    recruiter_user = User.objects.get(pk=recruiter_user.pk)
+    assert channels_visible_to(recruiter_user).count() == 0
+    assert channels_listed_for(recruiter_user).count() == 0
+
+
+@pytest.mark.parametrize("status", [RecruiterStatus.REJECTED, RecruiterStatus.PENDING])
+def test_unapproved_recruiter_cannot_open_or_post(
+    company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User, status: str
+) -> None:
+    channel = _owned_thread(company, recruiter_profile)
+    RecruiterProfile.objects.filter(pk=recruiter_profile.pk).update(status=status)
+    recruiter_user = User.objects.get(pk=recruiter_user.pk)
+    assert can_access_channel(recruiter_user, channel) is False
+    assert can_post_to_channel(recruiter_user, channel) is False
+
+
+@pytest.mark.parametrize("status", [RecruiterStatus.REJECTED, RecruiterStatus.PENDING])
+def test_unapproved_recruiter_not_in_audience(
+    company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User, status: str
+) -> None:
+    channel = _owned_thread(company, recruiter_profile)
+    assert recruiter_user in channel_audience(channel)
+    RecruiterProfile.objects.filter(pk=recruiter_profile.pk).update(status=status)
+    channel = Channel.objects.get(pk=channel.pk)
+    assert recruiter_user not in channel_audience(channel)
+
+
+def test_approved_recruiter_keeps_access(
+    company: Company, recruiter_profile: RecruiterProfile, recruiter_user: User
+) -> None:
+    channel = _owned_thread(company, recruiter_profile)
+    assert recruiter_profile.status == RecruiterStatus.APPROVED
+    assert channels_visible_to(recruiter_user).count() == 1
+    assert can_access_channel(recruiter_user, channel) is True
+    assert can_post_to_channel(recruiter_user, channel) is True
+    assert recruiter_user in channel_audience(channel)

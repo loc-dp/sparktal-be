@@ -275,3 +275,17 @@ def test_view_only_staff_cannot_run_the_review_actions(
     profile.refresh_from_db()
     assert profile.status == RecruiterStatus.PENDING
     assert mail.outbox == []
+
+
+def test_reject_ends_sessions_and_closes_sockets(
+    staff_user: User, django_capture_on_commit_callbacks: Commit
+) -> None:
+    profile = RecruiterProfileFactory(status=RecruiterStatus.PENDING)
+    with (
+        mock.patch("apps.recruiters.review.end_sessions") as end_sessions,
+        mock.patch("apps.recruiters.review.close_sockets") as close_sockets,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        review.reject_recruiter(profile, by=staff_user, note="x")
+    end_sessions.assert_called_once_with(profile.user)
+    close_sockets.assert_called_once_with(profile.user)

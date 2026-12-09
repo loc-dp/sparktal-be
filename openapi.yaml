@@ -3932,54 +3932,6 @@ paths:
                 type: string
                 format: binary
           description: ''
-  /api/v1/recruiters/nickname-check:
-    get:
-      operationId: recruiters_nickname_check_retrieve
-      parameters:
-      - in: query
-        name: nickname
-        schema:
-          type: string
-        required: true
-      tags:
-      - recruiters
-      security:
-      - cookieAuth: []
-      - {}
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NicknameCheck'
-          description: ''
-  /api/v1/recruiters/signup:
-    post:
-      operationId: recruiters_signup_create
-      tags:
-      - recruiters
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SignupRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/SignupRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/SignupRequest'
-        required: true
-      security:
-      - cookieAuth: []
-      - {}
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SignupResult'
-          description: ''
 components:
   schemas:
     ApplicationActionEnum:
@@ -6976,13 +6928,6 @@ components:
       - is_duplicate
       - recruiter_nickname
       - submitted_at
-    NicknameCheck:
-      type: object
-      properties:
-        available:
-          type: boolean
-      required:
-      - available
     NoteCreateRequest:
       type: object
       properties:
@@ -9917,47 +9862,6 @@ components:
         * `2_weeks_to_1_month` - Two weeks to a month
         * `over_1_month` - More than a month
         * `over_3_months` - More than three months
-    SignupRequest:
-      type: object
-      properties:
-        email:
-          type: string
-          format: email
-          minLength: 1
-        full_name:
-          type: string
-          minLength: 1
-          maxLength: 120
-        nickname:
-          type: string
-          minLength: 1
-          maxLength: 60
-        password:
-          type: string
-          writeOnly: true
-          minLength: 1
-        agreed_terms:
-          type: boolean
-      required:
-      - agreed_terms
-      - email
-      - full_name
-      - nickname
-      - password
-    SignupResult:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        nickname:
-          type: string
-        status:
-          type: string
-      required:
-      - id
-      - nickname
-      - status
     SizeRangeEnum:
       enum:
       - lt50

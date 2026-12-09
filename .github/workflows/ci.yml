@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18-trixie
+        image: postgres:18-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
         env:
           POSTGRES_DB: sparktal
           POSTGRES_USER: sparktal
@@ -31,7 +31,7 @@ jobs:
           --health-cmd "pg_isready -U sparktal -d sparktal"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
-        image: redis:8.10
+        image: redis:8.10@sha256:2c2dff791878316e3b083188be0d578423b24813cdda5de0e80ea4f7b3e6bfd6
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping"
@@ -44,7 +44,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       CACHE_URL: redis://localhost:6379/1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 

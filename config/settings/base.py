@@ -22,6 +22,9 @@ if not DEBUG and SECRET_KEY == INSECURE_DEV_SECRET_KEY:
         "DJANGO_SECRET_KEY must be set when DEBUG is off. The built-in fallback is "
         "for local development only."
     )
+# Interactive API docs (/api/docs/) and the raw schema (/api/schema/). Dev and test settings
+# re-derive the default from their own DEBUG; production forces it off unless set explicitly.
+API_DOCS_ENABLED: bool = env.bool("API_DOCS_ENABLED", default=DEBUG)
 ALLOWED_HOSTS: list[str] = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
 INSTALLED_APPS = [
@@ -124,7 +127,9 @@ ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*"]
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_EMAIL_VERIFICATION = "optional"
 ACCOUNT_PREVENT_ENUMERATION = True
-ACCOUNT_PASSWORD_RESET_TOKEN_EXPIRY = 3 * 24 * 60 * 60  # 3 days for the invite email
+# Django's own setting, which allauth's reset-link token generator reads (it has no setting of
+# its own in 65.x). The invite email is a reset link, so this is how long an invite stays valid.
+PASSWORD_RESET_TIMEOUT = 3 * 24 * 60 * 60  # 3 days for the invite email
 ACCOUNT_RATE_LIMITS: dict[str, str | None] = {
     "login": "120/m/ip",
     "login_failed": "30/5m/ip,5/5m/key",
@@ -238,6 +243,8 @@ FRONTEND_URL = env.str("FRONTEND_URL", default="http://localhost:3000")
 BACKEND_URL = env.str("BACKEND_URL", default="http://localhost:8001")
 
 HEADLESS_ONLY = True
+# Only the web app's browser client (session cookie + CSRF); the token-based app client is off.
+HEADLESS_CLIENTS = ("browser",)
 HEADLESS_FRONTEND_URLS = {
     "account_reset_password": f"{FRONTEND_URL}/forgot-password",
     "account_reset_password_from_key": f"{FRONTEND_URL}/reset-password?key={{key}}",
@@ -261,8 +268,6 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
-        "signup": "5/hour",
-        "nickname": "30/min",
         "cv_parse": "60/hour",
         "jd_parse": "60/hour",
         "job_comment": "30/min",

@@ -18,6 +18,7 @@ from apps.accounts.models import User, UserKind
 from apps.accounts.staff import is_sparktal_staff, staff_users
 from apps.chat.models import Channel, ChannelRead, Message, MessageKind
 from apps.jobs.access import can_view_job, jobs_visible_to, members_who_can_view
+from apps.recruiters.access import approved_recruiter
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -28,14 +29,17 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 def channels_visible_to(user: User | None) -> QuerySet[Channel]:
     """Candidate channels only. A headhunter: their own (one exists only because they submitted
-    that CV, so it stays theirs after they leave the job). Ops: every one. Anyone else: those of
-    the jobs they can see."""
+    that CV, so it stays theirs after they leave the job), and only while Sparktal has approved
+    them: a pending or rejected one reaches none. Ops: every one. Anyone else: those of the jobs
+    they can see."""
     if user is None or not user.is_authenticated:
         return Channel.objects.none()
     candidate_threads = Channel.objects.filter(application__isnull=False)
     if is_sparktal_staff(user):
         return candidate_threads
     if user.kind == UserKind.RECRUITER:
+        if approved_recruiter(user) is None:
+            return Channel.objects.none()
         return candidate_threads.filter(recruiter__user=user)
     return candidate_threads.filter(job__in=jobs_visible_to(user))
 
@@ -55,7 +59,7 @@ def can_access_channel(user: User | None, channel: Channel) -> bool:
     if is_sparktal_staff(user):
         return True
     if user.kind == UserKind.RECRUITER:
-        return channel.recruiter.user_id == user.pk
+        return approved_recruiter(user) is not None and channel.recruiter.user_id == user.pk
     return can_view_job(user, channel.job)
 
 

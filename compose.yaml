@@ -2,13 +2,13 @@ name: sparktal
 
 services:
   postgres:
-    image: postgres:18-trixie
+    image: postgres:18-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     environment:
       POSTGRES_DB: sparktal
       POSTGRES_USER: sparktal
       POSTGRES_PASSWORD: sparktal
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       # Postgres 18 images keep PGDATA under /var/lib/postgresql/18/docker,
       # so the volume mounts the parent directory (not .../data).
@@ -20,9 +20,9 @@ services:
       retries: 10
 
   redis:
-    image: redis:8.10
+    image: redis:8.10@sha256:2c2dff791878316e3b083188be0d578423b24813cdda5de0e80ea4f7b3e6bfd6
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:

@@ -30,6 +30,14 @@ MANIFEST_HEADER = [
 ]
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 COPY_CHUNK = 256 * 1024
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value: object) -> object:
+    """Prefix a leading quote so a spreadsheet shows formula-like text instead of running it."""
+    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
 
 
 class MissingCvError(RuntimeError):
@@ -54,13 +62,13 @@ def manifest_csv(applications: list[Application], names: list[str]) -> bytes:
     for index, (application, name) in enumerate(zip(applications, names, strict=True), start=1):
         writer.writerow(
             [
-                index,
-                application.candidate.full_name,
-                application.candidate.current_title,
-                application.get_stage_display(),
-                application.recruiter.nickname,
-                application.submitted_at.astimezone(HCM).strftime("%d/%m/%Y %H:%M"),
-                name,
+                csv_safe(index),
+                csv_safe(application.candidate.full_name),
+                csv_safe(application.candidate.current_title),
+                csv_safe(application.get_stage_display()),
+                csv_safe(application.recruiter.nickname),
+                csv_safe(application.submitted_at.astimezone(HCM).strftime("%d/%m/%Y %H:%M")),
+                csv_safe(name),
             ]
         )
     return buffer.getvalue().encode("utf-8-sig")

@@ -39,7 +39,7 @@ jobs:
       # Credentials stay in .git/config on purpose: scripts/deploy.sh runs `git fetch origin main`
       # and the repository is private. The token is read-only (permissions above) and dies with
       # the job.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SHA }}
           fetch-depth: 0

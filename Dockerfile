@@ -5,7 +5,7 @@
 #         static files collected, no root. One image runs the API, the Celery worker and beat
 #         (compose.prod.yaml picks the command).
 
-FROM python:3.13-slim-trixie AS base
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -26,7 +26,7 @@ WORKDIR /app
 # The tool stage: uv is needed to install dependencies, not to run the app.
 FROM base AS tools
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.17@sha256:10787c682e4184e4f290de1171fd4703dc63de99221f10fe1c99002ce7fa9acc /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 
 
@@ -54,7 +54,10 @@ ENV DJANGO_SETTINGS_MODULE=config.settings.prod
 RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin app
 
 COPY --from=prod-deps /opt/venv /opt/venv
-COPY --chown=app:app . .
+# The code belongs to root and is read-only for `app`: a bug or an injected request cannot rewrite
+# the source. The app writes only to /tmp (gunicorn, the Celery beat schedule, the export zips);
+# media goes to S3 and the static files are collected below, at build time.
+COPY --chown=root:root --chmod=u=rwX,go=rX . .
 
 # collectstatic only reads the settings, so throwaway values stand in for the real ones,
 # which exist only at run time.

@@ -29,7 +29,9 @@ def send_safely(message: EmailMultiAlternatives) -> None:
     try:
         message.send()
     except Exception:
-        logger.exception("Could not send email %r to %s", message.subject, message.to)
+        logger.exception(
+            "Could not send email %r to %d recipient(s)", message.subject, len(message.to)
+        )
 
 
 def _admins_who_can_view(job: Job) -> list[User]:
@@ -57,7 +59,7 @@ def notify_admins_job_submitted(job: Job) -> None:
         try:
             message = build_email("email/job_submitted", admin.email, context)
         except Exception:
-            logger.exception("Could not build the job submitted email for %s", admin)
+            logger.exception("Could not build the job submitted email for %s", admin.pk)
             continue
         send_safely(message)
 
@@ -84,7 +86,7 @@ def notify_admins_change_requested(change: JobChangeRequest) -> None:
         try:
             message = build_email("email/change_requested", admin.email, context)
         except Exception:
-            logger.exception("Could not build the change requested email for %s", admin)
+            logger.exception("Could not build the change requested email for %s", admin.pk)
             continue
         send_safely(message)
 

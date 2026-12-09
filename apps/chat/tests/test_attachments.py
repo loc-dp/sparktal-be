@@ -1,5 +1,6 @@
 import io
 import zipfile
+from unittest import mock
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -7,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
 from apps.chat.attachments import MAX_ATTACHMENT_BYTES, validate_attachment
+from apps.core.documents import MAX_DOCX_ENTRIES
 from apps.core.testing.pdf import make_pdf
 
 
@@ -79,3 +81,35 @@ def test_the_file_pointer_is_rewound_for_the_caller() -> None:
     upload = SimpleUploadedFile("CV.pdf", make_pdf("CV"))
     validate_attachment(upload)
     assert upload.tell() == 0
+
+
+def test_decompression_bomb_image_is_a_validation_error() -> None:
+    with (
+        mock.patch("PIL.Image.open", side_effect=Image.DecompressionBombError("too big")),
+        pytest.raises(ValidationError, match="does not look like a real PNG"),
+    ):
+        validate_attachment(SimpleUploadedFile("bomb.png", png_bytes()))
+
+
+def test_docx_with_too_many_entries_is_rejected() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", "<document/>")
+        for index in range(MAX_DOCX_ENTRIES):
+            archive.writestr(f"x/{index}", "")
+    with pytest.raises(ValidationError):
+        validate_attachment(SimpleUploadedFile("many.docx", buffer.getvalue()))
+
+
+def test_docx_that_inflates_past_the_limit_is_rejected() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", "<document/>")
+        with archive.open("padding.bin", "w", force_zip64=True) as entry:
+            chunk = b"\0" * (1024 * 1024)
+            for _ in range(51):
+                entry.write(chunk)
+    upload = SimpleUploadedFile("zipbomb.docx", buffer.getvalue())
+    assert (upload.size or 0) < MAX_ATTACHMENT_BYTES
+    with pytest.raises(ValidationError):
+        validate_attachment(upload)

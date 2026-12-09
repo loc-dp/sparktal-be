@@ -13,6 +13,7 @@ from apps.chat.events import push_to_user
 from apps.notifications.kinds import NotificationKind
 from apps.notifications.models import Notification
 from apps.notifications.serializers import NotificationSerializer
+from apps.recruiters.models import RecruiterStatus
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +47,10 @@ def notify(
 ) -> None:
     """Tell `users` about `kind`, once the surrounding transaction commits.
 
-    Inactive users are skipped. With a `dedupe_key`, a user who already has a row with that key
-    is not told again; with `collapse` as well, an unread row with the key is refreshed instead
-    (newest time, `payload["count"]` one higher), and only a read row makes a new one.
+    Inactive users and headhunters who are not approved are skipped. With a `dedupe_key`, a
+    user who already has a row with that key is not told again; with `collapse` as well, an
+    unread row with the key is refreshed instead (newest time, `payload["count"]` one higher),
+    and only a read row makes a new one.
     """
     if kind not in NotificationKind.values:
         raise ValueError(f"kind must be one of {NotificationKind.values}, not {kind!r}")
@@ -87,7 +89,12 @@ def _push_all(users: Iterable[User], event: dict[str, Any]) -> None:
 def _deliver(
     user_ids: list[Any], kind: str, payload: dict[str, Any], dedupe_key: str, collapse: bool
 ) -> None:
-    for user in User.objects.filter(pk__in=user_ids, is_active=True):
+    # A headhunter who is pending or was rejected gets nothing, as on every other recruiter
+    # surface; company users have no profile and pass. Still one query.
+    recipients = User.objects.filter(pk__in=user_ids, is_active=True).exclude(
+        recruiter__status__in=[RecruiterStatus.PENDING, RecruiterStatus.REJECTED]
+    )
+    for user in recipients:
         try:
             row = _store(user, kind, payload, dedupe_key, collapse)
             if row is not None:

@@ -32,6 +32,10 @@ def _check_pdf(upload: UploadedFile[Any]) -> None:
 
 
 def _check_docx(upload: UploadedFile[Any]) -> None:
+    # Imported here: apps.core.documents imports this module.
+    from apps.core.documents import check_docx_archive
+
+    check_docx_archive(upload, "This file does not look like a real DOCX.")
     try:
         with zipfile.ZipFile(upload) as archive:
             names = archive.namelist()
@@ -45,7 +49,7 @@ def _check_image(upload: UploadedFile[Any], extension: str) -> None:
     try:
         image = Image.open(upload)
         image.verify()
-    except (UnidentifiedImageError, OSError, ValueError) as error:
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as error:
         raise _mismatch(extension) from error
     if image.format not in IMAGE_FORMATS[extension]:
         raise _mismatch(extension)

@@ -1,4 +1,6 @@
-from typing import cast
+from collections.abc import Callable
+from typing import Any, cast
+from unittest import mock
 
 import pytest
 from django.db import connection
@@ -315,6 +317,22 @@ def test_removing_member_withdraws_their_proposals(company: Company, job: Job) -
     decided.refresh_from_db()
     assert mine.status == ChangeStatus.WITHDRAWN
     assert decided.status == ChangeStatus.APPROVED
+
+
+def test_remove_member_ends_sessions_and_closes_sockets(
+    company: Company, django_capture_on_commit_callbacks: Callable[..., Any]
+) -> None:
+    admin = CompanyMembershipFactory(company=company, role=CompanyRole.ADMIN).user
+    membership = CompanyMembershipFactory(company=company, role=CompanyRole.HIRING_MANAGER)
+    removed = membership.user
+    with (
+        mock.patch("apps.companies.members.end_sessions") as end_sessions,
+        mock.patch("apps.companies.members.close_sockets") as close_sockets,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        remove_member(membership, actor=admin)
+    end_sessions.assert_called_once_with(removed)
+    close_sockets.assert_called_once_with(removed)
 
 
 @pytest.mark.parametrize("change", ["team", "role", "none"])

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,33 @@ MAX_PDF_PAGES = 10
 MAX_SOURCE_CHARS = 60_000
 
 
+# A DOCX is a ZIP: a few KB of deflated zeros can claim gigabytes, so both are capped before
+# anything is decompressed. A real CV or JD has tens of entries and a few MB of XML.
+MAX_DOCX_ENTRIES = 2000
+MAX_DOCX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+
+
+def check_docx_archive(
+    upload: File[Any], message: str = "This file does not look like a real DOCX."
+) -> None:
+    """Refuse a DOCX that is not a ZIP, has too many entries or would inflate too far.
+
+    Only the central directory is read; nothing is decompressed. The pointer is rewound.
+    """
+    upload.seek(0)
+    try:
+        with zipfile.ZipFile(upload) as archive:
+            entries = archive.infolist()
+    except zipfile.BadZipFile as error:
+        raise ValidationError(message) from error
+    finally:
+        upload.seek(0)
+    if len(entries) > MAX_DOCX_ENTRIES:
+        raise ValidationError(message)
+    if sum(entry.file_size for entry in entries) > MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise ValidationError(message)
+
+
 def validate_document(upload: UploadedFile[Any], type_message: str, size_message: str) -> None:
     """Accept PDF, DOCX and legacy DOC up to 10 MB, with content matching the extension."""
     extension = Path(upload.name or "").suffix.lower()
@@ -42,6 +70,7 @@ def validate_document(upload: UploadedFile[Any], type_message: str, size_message
     if (upload.size or 0) > MAX_DOCUMENT_BYTES:
         raise ValidationError(size_message)
     if extension != ".doc":
+        # For a DOCX this also runs check_docx_archive (see apps.chat.attachments._check_docx).
         validate_attachment(upload)
         return
     upload.seek(0)
@@ -158,6 +187,7 @@ def _docx_text(upload: File[Any]) -> str:
     """
     from docx import Document
 
+    check_docx_archive(upload)
     document = Document(upload)
     lines: list[str] = []
     header = document.sections[0].header if document.sections else None

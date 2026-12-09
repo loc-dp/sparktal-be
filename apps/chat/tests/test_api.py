@@ -19,7 +19,7 @@ from apps.companies.models import Company
 from apps.core.testing.pdf import make_pdf
 from apps.jobs.models import JobAssignment
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
-from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
@@ -722,3 +722,34 @@ def test_only_the_system_line_after_the_first_human_message_counts(
     assert company_side.get(f"{CHANNELS}/{thread.id}").json()["unread_count"] == 2
     company_side.post(f"{CHANNELS}/{thread.id}/read", {}, format="json")
     assert company_side.get(CHANNELS).json()[0]["unread_count"] == 0
+
+
+@pytest.mark.parametrize("status", [RecruiterStatus.REJECTED, RecruiterStatus.PENDING])
+def test_unapproved_recruiter_is_locked_out_of_their_own_thread(
+    client_for,
+    company: Company,
+    recruiter_user: User,
+    recruiter_profile: RecruiterProfile,
+    status: str,
+) -> None:
+    job = JobFactory(company=company)
+    JobAssignmentFactory(job=job, recruiter=recruiter_profile)
+    _, mine = _candidate_thread(job, recruiter_profile)
+    MessageFactory(channel=mine)
+    message = MessageFactory(
+        channel=mine,
+        body="",
+        attachment=pdf_upload(),
+        attachment_name="CV.pdf",
+        attachment_size=120,
+    )
+    RecruiterProfile.objects.filter(pk=recruiter_profile.pk).update(status=status)
+    recruiter_user = User.objects.get(pk=recruiter_user.pk)
+    client = client_for(recruiter_user)
+    assert client.get(CHANNELS).json() == []
+    assert client.get(f"{CHANNELS}/{mine.id}").status_code == 404
+    assert client.get(f"{CHANNELS}/{mine.id}/messages").status_code == 404
+    posted = client.post(f"{CHANNELS}/{mine.id}/messages", {"body": "hi"}, format="multipart")
+    assert posted.status_code == 404
+    assert client.get(f"/api/v1/chat/messages/{message.id}/attachment").status_code == 404
+    assert not Message.objects.filter(channel=mine, author=recruiter_user).exists()

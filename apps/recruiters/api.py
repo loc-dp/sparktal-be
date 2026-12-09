@@ -1,14 +1,11 @@
-from django.contrib.auth import login
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from django.http import Http404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import serializers, status
+from rest_framework import serializers
 from rest_framework.generics import ListAPIView, RetrieveAPIView, RetrieveUpdateAPIView
-from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.candidates.models import Application, Stage
@@ -19,65 +16,13 @@ from apps.jobs.models import Job, JobStatus
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter, recruiter_profile_of
 from apps.recruiters.models import RecruiterProfile
 from apps.recruiters.serializers import (
-    NicknameCheckSerializer,
     RecruiterCompanySerializer,
     RecruiterJobCountsSerializer,
     RecruiterJobDetailSerializer,
     RecruiterJobSerializer,
     RecruiterOverviewSerializer,
     RecruiterProfileSerializer,
-    SignupResultSerializer,
-    SignupSerializer,
-    clean_nickname,
-    nickname_is_free,
 )
-
-LOGIN_BACKEND = "allauth.account.auth_backends.AuthenticationBackend"
-
-
-@extend_schema_view(
-    post=extend_schema(
-        tags=["recruiters"],
-        operation_id="recruiters_signup_create",
-        request=SignupSerializer,
-        responses={201: SignupResultSerializer},
-    )
-)
-class SignupView(APIView):
-    permission_classes = (AllowAny,)
-    throttle_classes = (ScopedRateThrottle,)
-    throttle_scope = "signup"
-
-    def post(self, request: Request) -> Response:
-        serializer = SignupSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        profile = serializer.save()
-        login(request._request, profile.user, backend=LOGIN_BACKEND)
-        return Response(
-            {"id": profile.pk, "nickname": profile.nickname, "status": profile.status},
-            status=status.HTTP_201_CREATED,
-        )
-
-
-@extend_schema_view(
-    get=extend_schema(
-        tags=["recruiters"],
-        operation_id="recruiters_nickname_check_retrieve",
-        parameters=[OpenApiParameter("nickname", OpenApiTypes.STR, required=True)],
-        responses=NicknameCheckSerializer,
-    )
-)
-class NicknameCheckView(APIView):
-    permission_classes = (AllowAny,)
-    throttle_classes = (ScopedRateThrottle,)
-    throttle_scope = "nickname"
-
-    def get(self, request: Request) -> Response:
-        try:
-            candidate = clean_nickname(request.query_params.get("nickname", ""))
-        except serializers.ValidationError:
-            return Response({"available": False})
-        return Response({"available": nickname_is_free(candidate)})
 
 
 @extend_schema_view(

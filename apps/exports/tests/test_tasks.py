@@ -10,9 +10,16 @@ from django.utils import timezone
 from apps.candidates.models import Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
 from apps.exports.models import CvExport, CvExportStatus
-from apps.exports.tasks import MANIFEST_NAME, build_cv_export, purge_expired_cv_exports
+from apps.exports.tasks import (
+    MANIFEST_NAME,
+    build_cv_export,
+    csv_safe,
+    manifest_csv,
+    purge_expired_cv_exports,
+)
 from apps.exports.tests.factories import CvExportFactory
 from apps.jobs.models import Job
+from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -192,3 +199,40 @@ def test_purge_keeps_live_exports(job: Job, company_ta: Any, two_applications: l
 
     assert purge_expired_cv_exports() == 0
     assert CvExport.objects.filter(pk=export.pk).exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("=1+1", "'=1+1"),
+        ("+84 90", "'+84 90"),
+        ("-x", "'-x"),
+        ("@SUM(A1)", "'@SUM(A1)"),
+        ("\tx", "'\tx"),
+        ("\rx", "'\rx"),
+        ("Nguyễn An", "Nguyễn An"),
+        ("", ""),
+        (3, 3),
+    ],
+)
+def test_csv_safe_prefixes_formula_starts(value: object, expected: object) -> None:
+    assert csv_safe(value) == expected
+
+
+def test_manifest_escapes_candidate_and_recruiter_fields(job: Job) -> None:
+    recruiter = RecruiterProfileFactory(nickname="+hh")
+    candidate = CandidateFactory(
+        owner=recruiter,
+        full_name='=HYPERLINK("http://x")',
+        current_title="@cmd",
+    )
+    application: Any = ApplicationFactory(job=job, recruiter=recruiter, candidate=candidate)
+
+    raw = manifest_csv([application], ["01 - x.pdf"])
+    rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
+
+    assert rows[1][0] == "1"
+    assert rows[1][1] == '\'=HYPERLINK("http://x")'
+    assert rows[1][2] == "'@cmd"
+    assert rows[1][4] == "'+hh"
+    assert rows[1][6] == "01 - x.pdf"

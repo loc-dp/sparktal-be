@@ -12,6 +12,8 @@ from apps.notifications.kinds import AUDIENCE, EXCERPT_MAX, NotificationKind, ex
 from apps.notifications.models import Notification
 from apps.notifications.services import notify, retract
 from apps.notifications.tests.factories import NotificationFactory, make_user
+from apps.recruiters.models import RecruiterStatus
+from apps.recruiters.tests.factories import RecruiterProfileFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -245,3 +247,23 @@ def test_the_payload_is_copied_not_kept(django_capture_on_commit_callbacks: OnCo
     for callback in callbacks:
         callback()
     assert Notification.objects.get(user=user).payload == {"job": {"title": "Backend"}}
+
+
+@pytest.mark.parametrize("status", [RecruiterStatus.PENDING, RecruiterStatus.REJECTED])
+def test_a_recruiter_who_is_not_approved_is_told_nothing(
+    django_capture_on_commit_callbacks: OnCommit,
+    monkeypatch: pytest.MonkeyPatch,
+    status: RecruiterStatus,
+) -> None:
+    pushed: list[int] = []
+    monkeypatch.setattr(services, "push", lambda user, event: pushed.append(user.pk))
+    approved: User = RecruiterProfileFactory(status=RecruiterStatus.APPROVED).user
+    not_approved: User = RecruiterProfileFactory(status=status).user
+    company_user = make_user()
+    with django_capture_on_commit_callbacks(execute=True):
+        notify([approved, not_approved, company_user], NotificationKind.ANSWER, {"excerpt": "x"})
+    assert set(Notification.objects.values_list("user_id", flat=True)) == {
+        approved.pk,
+        company_user.pk,
+    }
+    assert set(pushed) == {approved.pk, company_user.pk}

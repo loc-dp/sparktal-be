@@ -19,7 +19,32 @@ PREVIOUS=sparktal-be:previous
 die() { echo "deploy: $*" >&2; exit 1; }
 vps() { ssh -i "$KEY" -o BatchMode=yes "$HOST" "$@"; }
 
+# --- Cloudflare IP refresher check (start) ---
+# The origin only accepts Cloudflare addresses; a weekly cron job refreshes that list and logs to
+# CF_LOG. Nothing alerts when it fails, so every deploy looks at the log and says so. This only
+# prints: a missing log, a failed SSH or a stale refresher never stops the deploy.
+CF_LOG=/var/log/update-cloudflare-ips.log
+# Runs on the VPS as the deploy user with the log path as $1; prints one reason per problem.
+# shellcheck disable=SC2016  # runs on the VPS: nothing here may expand on this machine
+REFRESHER_CHECK='f=$1
+if [ ! -e "$f" ]; then echo "log $f does not exist yet"; exit 0; fi
+if [ ! -r "$f" ]; then echo "log $f is not readable by $(id -un)"; exit 0; fi
+last=$(tail -n 1 "$f")
+if printf "%s" "$last" | grep -qiE "fail|error|refusing"; then
+  echo "the last log line reports a problem: $last"
+fi
+if [ -n "$(find "$f" -mtime +8)" ]; then echo "log not updated for more than 8 days"; fi'
+cloudflare_refresher_warning() {
+  local out
+  out=$(vps bash -s -- "$CF_LOG" <<< "$REFRESHER_CHECK" 2> /dev/null) \
+    || out="could not read the refresher log over SSH"
+  [ -z "$out" ] || echo "deploy: WARNING Cloudflare IP refresher: $out"
+  return 0
+}
+# --- Cloudflare IP refresher check (end) ---
+
 # The VPS adds compose.vps.yaml (not committed) on top of compose.prod.yaml when it exists.
+# shellcheck disable=SC2016  # expands on the VPS
 REMOTE_COMPOSE='compose() {
   local files=(-f compose.prod.yaml)
   [ -f compose.vps.yaml ] && files+=(-f compose.vps.yaml)
@@ -53,6 +78,8 @@ echo "deploy: api is not healthy after 2 minutes" >&2
 exit 1
 REMOTE
 }
+
+cloudflare_refresher_warning
 
 if [ "${1:-}" = rollback ]; then
   vps docker image inspect "$PREVIOUS" > /dev/null 2>&1 || die "no $PREVIOUS image on the VPS"

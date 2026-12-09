@@ -1,7 +1,9 @@
 import base64
 import io
+import zipfile
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import anthropic
 import pytest
@@ -13,8 +15,11 @@ from pypdf import PdfReader, PdfWriter
 
 from apps.core.documents import (
     MAX_DOCUMENT_BYTES,
+    MAX_DOCX_ENTRIES,
+    MAX_DOCX_UNCOMPRESSED_BYTES,
     MAX_PDF_PAGES,
     MAX_SOURCE_CHARS,
+    check_docx_archive,
     extract_text,
     is_scanned,
     read_with_claude,
@@ -230,3 +235,55 @@ def test_list_paragraphs_keep_a_bullet() -> None:
     lines = extract_text(docx_upload(build)).splitlines()
 
     assert lines == ["Quyền lợi", "- Thưởng tháng 13", "• Bảo hiểm đầy đủ"]
+
+
+def many_entries_docx() -> SimpleUploadedFile:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", "<document/>")
+        for index in range(MAX_DOCX_ENTRIES):
+            archive.writestr(f"x/{index}", "")
+    return SimpleUploadedFile("many.docx", buffer.getvalue())
+
+
+def inflating_docx() -> SimpleUploadedFile:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", "<document/>")
+        with archive.open("padding.bin", "w", force_zip64=True) as entry:
+            chunk = b"\0" * (1024 * 1024)
+            for _ in range(MAX_DOCX_UNCOMPRESSED_BYTES // len(chunk) + 1):
+                entry.write(chunk)
+    return SimpleUploadedFile("zipbomb.docx", buffer.getvalue())
+
+
+def test_a_docx_with_too_many_entries_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="real DOCX"):
+        validate_document(many_entries_docx(), "Upload it as a JD.", "big")
+
+
+def test_a_docx_that_inflates_past_the_limit_is_rejected() -> None:
+    upload = inflating_docx()
+    assert (upload.size or 0) < MAX_DOCUMENT_BYTES
+    with pytest.raises(ValidationError, match="real DOCX"):
+        validate_document(upload, "Upload it as a JD.", "big")
+
+
+def test_a_docx_that_is_not_a_zip_is_rejected_by_the_archive_check() -> None:
+    with pytest.raises(ValidationError, match="not a zip"):
+        check_docx_archive(SimpleUploadedFile("a.docx", b"PK\x03\x04 junk"), "not a zip")
+
+
+def test_a_real_docx_passes_and_the_pointer_is_rewound() -> None:
+    upload = docx_upload(lambda document: document.add_paragraph("Kế toán trưởng"))
+    validate_document(upload, "type", "size")
+    assert upload.tell() == 0
+    check_docx_archive(upload, "type")
+    assert upload.tell() == 0
+
+
+@pytest.mark.parametrize("build", [many_entries_docx, inflating_docx])
+def test_the_worker_never_opens_an_oversized_docx(build: Any) -> None:
+    with mock.patch("docx.Document") as document:
+        assert extract_text(build()) == ""
+    document.assert_not_called()

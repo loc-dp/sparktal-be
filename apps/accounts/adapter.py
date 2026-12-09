@@ -29,7 +29,7 @@ class AccountAdapter(DefaultAccountAdapter):
     def send_mail(self, template_prefix: str, email: str, context: dict[str, Any]) -> None:
         ctx = {
             **email_branding(),
-            "expiry_days": settings.ACCOUNT_PASSWORD_RESET_TOKEN_EXPIRY // 86_400,
+            "expiry_days": settings.PASSWORD_RESET_TIMEOUT // 86_400,
             **context,
         }
         prefix = BRANDED_TEMPLATES.get(template_prefix, template_prefix)

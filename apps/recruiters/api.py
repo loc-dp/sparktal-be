@@ -3,6 +3,7 @@ from django.http import Http404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.generics import ListAPIView, RetrieveAPIView, RetrieveUpdateAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -14,7 +15,7 @@ from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
 from apps.jobs.marketplace import annotate_joined_jobs
 from apps.jobs.models import Job, JobStatus
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter, recruiter_profile_of
-from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.serializers import (
     RecruiterCompanySerializer,
     RecruiterJobCountsSerializer,
@@ -46,6 +47,8 @@ class RecruiterMeView(RetrieveUpdateAPIView[RecruiterProfile]):
         profile = recruiter_profile_of(self.request.user)
         if profile is None:
             raise Http404
+        if self.request.method == "PATCH" and profile.status == RecruiterStatus.REJECTED:
+            raise PermissionDenied("Rejected recruiter profiles cannot be edited.")
         return profile
 
 

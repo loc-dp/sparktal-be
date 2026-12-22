@@ -105,6 +105,13 @@ docker save "$IMAGE" | gzip | vps 'gunzip | docker load'
 
 # Keep the VPS checkout on the deployed commit: compose.prod.yaml is read from there.
 vps "cd $DIR && git fetch -q origin main && git merge -q --ff-only $sha"
-swap
+if ! swap; then
+  echo "deploy: swap failed; attempting automatic rollback to $PREVIOUS" >&2
+  if vps docker image inspect "$PREVIOUS" > /dev/null 2>&1; then
+    vps docker tag "$PREVIOUS" "$IMAGE"
+    swap || echo "deploy: automatic rollback also failed — inspect VPS manually" >&2
+  fi
+  exit 1
+fi
 vps docker image prune -f > /dev/null
 echo "deploy: ${sha:0:7} is live"

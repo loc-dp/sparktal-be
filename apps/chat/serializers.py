@@ -106,10 +106,13 @@ def mentions_field() -> serializers.ListField:
 
 class MessageCreateSerializer(serializers.ModelSerializer[Message]):
     mentions = mentions_field()
+    client_id = serializers.CharField(
+        max_length=64, required=False, write_only=True, allow_blank=True
+    )
 
     class Meta:
         model = Message
-        fields = ("body", "attachment", "quote_source", "quote_text", "mentions")
+        fields = ("body", "attachment", "quote_source", "quote_text", "mentions", "client_id")
         extra_kwargs: ClassVar[dict[str, dict[str, bool]]] = {
             "body": {"required": False, "allow_blank": True}
         }
@@ -119,6 +122,12 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
             raise serializers.ValidationError(
                 f"A message can be at most {BODY_MAX_LENGTH} characters."
             )
+        return sanitise_body(value)
+
+    def validate_quote_source(self, value: str) -> str:
+        return sanitise_body(value)
+
+    def validate_quote_text(self, value: str) -> str:
         return sanitise_body(value)
 
     def validate_attachment(self, upload: Any) -> Any:
@@ -142,6 +151,7 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
     def create(self, validated_data: dict[str, Any]) -> Message:
         upload = validated_data.get("attachment")
         mentions = validated_data.pop("mentions", [])
+        validated_data.pop("client_id", None)
         message = Message.objects.create(
             channel=self.context["channel"],
             application=self.context["channel"].application,

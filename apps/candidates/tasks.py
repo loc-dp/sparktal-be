@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.candidates.cv_fields import fill_contacts, normalize_fields
 from apps.candidates.llm_parsing import ClaudeRead, llm_extract
-from apps.candidates.models import CvParse, CvParseReader
+from apps.candidates.models import CvParse, CvParseReader, CvParseStatus
 from apps.candidates.parsing import extract_text, guess_fields, is_scanned
 
 logger = logging.getLogger(__name__)
@@ -53,11 +53,16 @@ def record_usage(attempt: CvParse, claude: ClaudeRead | None) -> None:
 
 @shared_task(name="candidates.parse_cv")
 def parse_cv(parse_id: str) -> None:
-    attempt = CvParse.objects.filter(pk=parse_id).first()
-    if attempt is None:
-        logger.warning("CV parse %s no longer exists", parse_id)
+    claimed = CvParse.objects.filter(pk=parse_id, status=CvParseStatus.QUEUED).update(
+        status=CvParseStatus.RUNNING, started_at=timezone.now()
+    )
+    if not claimed:
+        if not CvParse.objects.filter(pk=parse_id).exists():
+            logger.warning("CV parse %s no longer exists", parse_id)
+        else:
+            logger.info("CV parse %s already claimed or finished; skipping", parse_id)
         return
-    attempt.mark_running()
+    attempt = CvParse.objects.get(pk=parse_id)
     try:
         with attempt.file.open("rb") as handle:
             text = extract_text(handle)
@@ -80,8 +85,10 @@ def purge_stale_cv_parses() -> int:
     """Delete parses older than CV_PARSE_TTL, whatever their status, with their files."""
     removed = 0
     for attempt in CvParse.objects.filter(created_at__lt=timezone.now() - CV_PARSE_TTL).iterator():
-        if attempt.file:
-            attempt.file.delete(save=False)
+        file_name = attempt.file.name if attempt.file else ""
+        storage = attempt.file.storage if file_name else None
         attempt.delete()
+        if storage is not None and file_name:
+            storage.delete(file_name)
         removed += 1
     return removed

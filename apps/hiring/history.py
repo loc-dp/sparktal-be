@@ -29,7 +29,7 @@ def stage_history(application: Application) -> list[StageEntry]:
     An undo is its own entry (`kind="revert"`, ruling P4), never folded into the one before.
     """
     records = application.history.order_by("history_date", "history_id").select_related(
-        "history_user"
+        "history_user", "history_user__recruiter"
     )
     entries: list[StageEntry] = []
     for record in records:

@@ -11,7 +11,7 @@ from phonenumber_field.modelfields import PhoneNumberField
 from simple_history.models import HistoricalRecords
 
 from apps.accounts.models import User
-from apps.candidates.duplicates import identity_hashes
+from apps.candidates.duplicates import identity_hashes, normalise_name
 from apps.candidates.parsing import MAX_YEARS
 from apps.companies.models import Location
 from apps.jobs.models import Job
@@ -38,6 +38,10 @@ class RejectReason(models.TextChoices):
 
 
 SEARCH_CONFIG = "simple"
+
+
+HASH_SOURCE_FIELDS = frozenset({"email", "phone", "full_name", "dob"})
+SEARCH_SOURCE_FIELDS = frozenset({"full_name", "current_title", "skills", "notes", "client_note"})
 
 
 class Candidate(models.Model):
@@ -90,18 +94,31 @@ class Candidate(models.Model):
         return self.full_name
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        for column, digest in identity_hashes(self).items():
-            setattr(self, column, digest)
         update_fields = kwargs.get("update_fields")
-        if update_fields is not None:
-            kwargs["update_fields"] = {*update_fields, "email_hash", "phone_hash", "name_dob_hash"}
-        super().save(*args, **kwargs)
-        Candidate.objects.filter(pk=self.pk).update(
-            search_vector=SearchVector(Value(self.searchable_text()), config=SEARCH_CONFIG)
+        recompute_hashes = update_fields is None or bool(
+            HASH_SOURCE_FIELDS.intersection(update_fields)
         )
+        recompute_search = update_fields is None or bool(
+            SEARCH_SOURCE_FIELDS.intersection(update_fields)
+        )
+        if recompute_hashes:
+            for column, digest in identity_hashes(self).items():
+                setattr(self, column, digest)
+            if update_fields is not None:
+                kwargs["update_fields"] = {
+                    *update_fields,
+                    "email_hash",
+                    "phone_hash",
+                    "name_dob_hash",
+                }
+        super().save(*args, **kwargs)
+        if recompute_search:
+            Candidate.objects.filter(pk=self.pk).update(
+                search_vector=SearchVector(Value(self.searchable_text()), config=SEARCH_CONFIG)
+            )
 
     def searchable_text(self) -> str:
-        return " ".join(
+        raw = " ".join(
             part
             for part in (
                 self.full_name,
@@ -112,12 +129,13 @@ class Candidate(models.Model):
             )
             if part
         )
+        return normalise_name(raw)
 
 
 class Application(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="applications")
-    candidate = models.ForeignKey(Candidate, on_delete=models.CASCADE, related_name="applications")
+    candidate = models.ForeignKey(Candidate, on_delete=models.PROTECT, related_name="applications")
     recruiter = models.ForeignKey(
         RecruiterProfile, on_delete=models.PROTECT, related_name="applications"
     )
@@ -150,6 +168,17 @@ class Application(models.Model):
 
     class Meta:
         ordering = ("-submitted_at",)
+        indexes = (
+            models.Index(fields=("job", "stage"), name="app_job_stage_idx"),
+            models.Index(fields=("job", "-submitted_at"), name="app_job_submitted_idx"),
+            models.Index(fields=("recruiter", "-submitted_at"), name="app_recruiter_submitted_idx"),
+            models.Index(fields=("submitted_at",), name="app_submitted_at_idx"),
+            models.Index(
+                fields=("offer_expires_on",),
+                condition=Q(stage="offer"),
+                name="app_offer_expires_idx",
+            ),
+        )
         constraints = (
             models.UniqueConstraint(fields=("job", "candidate"), name="unique_application"),
         )
@@ -216,6 +245,12 @@ class CvParse(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
+        indexes = (
+            models.Index(
+                fields=("owner", "file_sha256", "-created_at"), name="cv_parse_owner_sha_idx"
+            ),
+            models.Index(fields=("created_at",), name="cv_parse_created_at_idx"),
+        )
 
     def __str__(self) -> str:
         return f"CV parse {self.pk} · {self.filename} · {self.status}"

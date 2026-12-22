@@ -40,6 +40,7 @@ from apps.companies.serializers import (
     TeamWriteSerializer,
 )
 from apps.companies.teams import create_team, delete_team, rename_team, resolve_team
+from apps.core.throttling import WriteScopedThrottleMixin
 from apps.jobs.access import jobs_visible_to
 from apps.jobs.models import Job
 
@@ -128,6 +129,7 @@ class CompanyCompleteView(APIView):
 
 class CompanyImageView(APIView):
     parser_classes = (MultiPartParser,)
+    throttle_scope = "company_image"
     kind: ImageKind = "logo"
 
     def _respond(self, request: Request, company: Company) -> Response:
@@ -335,9 +337,12 @@ class TeamScope:
         responses={201: MemberSerializer},
     ),
 )
-class MemberListCreateView(TeamScope, ListCreateAPIView[CompanyMembership]):
+class MemberListCreateView(
+    WriteScopedThrottleMixin, TeamScope, ListCreateAPIView[CompanyMembership]
+):
     serializer_class = MemberSerializer
     pagination_class = None
+    throttle_scope = "member_invite"
 
     def get_queryset(self) -> QuerySet[CompanyMembership]:
         company = self.company_for(self.request, **self.kwargs)
@@ -422,6 +427,8 @@ class MemberDetailView(TeamScope, APIView):
     )
 )
 class MemberResendInviteView(TeamScope, APIView):
+    throttle_scope = "member_invite"
+
     def post(self, request: Request, id: UUID, **kwargs: Any) -> Response:
         company = self.company_for(request, **self.kwargs)
         membership = self.member_or_404(request, company, id)
@@ -480,8 +487,8 @@ class TeamListCreateView(TeamScope, ListCreateAPIView[Team]):
 class TeamDetailView(TeamScope, APIView):
     def patch(self, request: Request, id: UUID, **kwargs: Any) -> Response:
         company = self.company_for(request, **self.kwargs)
-        team = self.team_or_404(request, company, id)
         self.require_manage(request, company)
+        team = self.team_or_404(request, company, id)
         payload = TeamWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         rename_team(team, payload.validated_data["name"])
@@ -490,7 +497,7 @@ class TeamDetailView(TeamScope, APIView):
 
     def delete(self, request: Request, id: UUID, **kwargs: Any) -> Response:
         company = self.company_for(request, **self.kwargs)
-        team = self.team_or_404(request, company, id)
         self.require_manage(request, company)
+        team = self.team_or_404(request, company, id)
         delete_team(team)
         return Response(status=204)

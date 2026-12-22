@@ -29,6 +29,7 @@ from apps.candidates.duplicates import (
     HASH_FIELDS,
     find_duplicate,
     identity_hashes,
+    lock_company_candidate_hashes,
 )
 from apps.candidates.models import Application, Candidate, CvParse, CvParseStatus, Stage
 from apps.candidates.search import parse_boolean
@@ -50,6 +51,7 @@ from apps.candidates.serializers import (
 from apps.candidates.tasks import parse_cv
 from apps.core.http import content_disposition
 from apps.core.pagination import DefaultPagination
+from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.serializers import SubmissionDetailSerializer
 from apps.jobs.access import (
     can_submit_to_job,
@@ -57,6 +59,7 @@ from apps.jobs.access import (
     is_assigned,
     jobs_offered_to,
     jobs_open_to,
+    jobs_visible_to,
 )
 from apps.jobs.models import Job, JobStatus
 from apps.notifications.emitters import emit_duplicate, emit_new_cv
@@ -137,6 +140,7 @@ class SubmissionCheckView(APIView):
 class SubmissionCreateView(APIView):
     permission_classes = (IsApprovedRecruiter,)
     parser_classes = (MultiPartParser,)
+    throttle_scope = "cv_submission"
 
     def post(self, request: Request, job_id: Any) -> Response:
         recruiter, job = submission_target(request, job_id)
@@ -149,34 +153,49 @@ class SubmissionCreateView(APIView):
         upload = data.get("cv_file")
         if upload is None and not candidate.cv_file:
             raise ValidationError({"cv_file": [NO_CV]})
-        match = find_duplicate(job.company, candidate)
         filename = (upload.name if upload is not None else candidate.cv_filename) or "cv.pdf"
+        pool_bytes: bytes | None = None
+        if upload is None:
+            with candidate.cv_file.open("rb") as handle:
+                pool_bytes = handle.read()
         application = Application(
             job=job,
             candidate=candidate,
             recruiter=recruiter,
             stage=Stage.NEW,
-            is_duplicate=match is not None,
-            duplicate_of=match,
             reason_for_leaving=data["reason_for_leaving"],
             motivation=data["motivation"],
             other_notes=data["other_notes"],
             consultant_note=data["consultant_note"],
             cv_filename=filename,
         )
-        if upload is not None:
-            application.cv_file = upload
-        else:
-            with candidate.cv_file.open("rb") as handle:
-                application.cv_file.save(filename, ContentFile(handle.read()), save=False)
+        saved_blob_name = ""
         try:
             with transaction.atomic():
+                lock_company_candidate_hashes(job.company_id, candidate)
+                if Application.objects.filter(job=job, candidate=candidate).exists():
+                    return Response({"detail": ALREADY_SUBMITTED}, status=status.HTTP_409_CONFLICT)
+                match = find_duplicate(job.company, candidate)
+                application.is_duplicate = match is not None
+                application.duplicate_of = match
+                if upload is not None:
+                    application.cv_file.save(filename, upload, save=False)
+                else:
+                    assert pool_bytes is not None
+                    application.cv_file.save(filename, ContentFile(pool_bytes), save=False)
+                saved_blob_name = application.cv_file.name or ""
                 application.save()
                 emit_new_cv(application)
                 if application.is_duplicate:
                     emit_duplicate(application)
         except IntegrityError:
+            if saved_blob_name:
+                application.cv_file.storage.delete(saved_blob_name)
             return Response({"detail": ALREADY_SUBMITTED}, status=status.HTTP_409_CONFLICT)
+        except Exception:
+            if saved_blob_name:
+                application.cv_file.storage.delete(saved_blob_name)
+            raise
         return Response(
             SubmissionResultSerializer(
                 {
@@ -320,6 +339,12 @@ def job_or_404(request: Request, job_id: Any) -> Job:
 )
 class JobApplicationListView(ListAPIView[Application]):
     serializer_class = ApplicationListSerializer
+
+    def get_serializer_context(self) -> dict[str, Any]:
+        context: dict[str, Any] = dict(super().get_serializer_context())
+        user = cast(User, self.request.user)
+        context["visible_job_ids"] = set(jobs_visible_to(user).values_list("pk", flat=True))
+        return context
 
     def get_queryset(self) -> QuerySet[Application]:
         job = job_or_404(self.request, self.kwargs["job_id"])
@@ -534,9 +559,13 @@ class CandidateDetailView(RetrieveUpdateDestroyAPIView[Candidate]):
         return Response(CandidateSerializer(self.get_queryset().get(pk=candidate.pk)).data)
 
     def perform_destroy(self, instance: Candidate) -> None:
-        if instance.applications.exists():
-            raise CandidateInUse
-        instance.delete()
+        with transaction.atomic():
+            locked = Candidate.objects.select_for_update().filter(pk=instance.pk).first()
+            if locked is None:
+                return
+            if locked.applications.exists():
+                raise CandidateInUse
+            locked.delete()
 
 
 MAX_POOL_MATCHES = 5
@@ -571,9 +600,10 @@ class CandidateMatchView(APIView):
         return Response(CandidateSerializer(found, many=True).data)
 
 
-class CandidateCvView(APIView):
+class CandidateCvView(WriteScopedThrottleMixin, APIView):
     permission_classes = (IsApprovedRecruiter,)
     parser_classes = (MultiPartParser,)
+    throttle_scope = "cv_submission"
 
     @extend_schema(
         tags=["candidates"],

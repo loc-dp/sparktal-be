@@ -68,6 +68,9 @@ def _waiting(application: Application) -> ApprovalRequest | None:
     )
 
 
+_UNSET = object()
+
+
 def _approver_gone(approval: ApprovalRequest) -> bool:
     """An approver who was deactivated or lost the job can never decide."""
     approver = approval.approver
@@ -82,9 +85,12 @@ def pending_approval(application: Application) -> ApprovalRequest | None:
     return approval
 
 
-def last_decline(application: Application) -> ApprovalRequest | None:
+def last_decline(
+    application: Application, *, pending: ApprovalRequest | object | None = _UNSET
+) -> ApprovalRequest | None:
     """The newest decline at the current stage, until someone asks again or the stage moves."""
-    if pending_approval(application) is not None:
+    current_pending = pending_approval(application) if pending is _UNSET else pending
+    if current_pending is not None:
         return None
     return (
         application.approval_requests.filter(
@@ -112,12 +118,23 @@ def stage_actions(stage: str, *, has_rounds: bool) -> list[Action]:
     return [*actions, Action.ARCHIVE]
 
 
-def available_actions(application: Application) -> list[Action]:
+def _has_interviews(application: Application) -> bool:
+    prefetched = getattr(application, "_prefetched_objects_cache", None)
+    if prefetched is not None and "interviews" in prefetched:
+        return bool(prefetched["interviews"])
+    return application.interviews.exists()
+
+
+def available_actions(
+    application: Application, *, pending: ApprovalRequest | object | None = _UNSET
+) -> list[Action]:
     """Primary action first, then the secondary one, then Archive."""
-    has_rounds = application.stage == Stage.INTERVIEW and application.interviews.exists()
+    has_rounds = application.stage == Stage.INTERVIEW and _has_interviews(application)
     actions = stage_actions(application.stage, has_rounds=has_rounds)
-    if Action.REQUEST_APPROVAL in actions and pending_approval(application) is not None:
-        actions.remove(Action.REQUEST_APPROVAL)
+    if Action.REQUEST_APPROVAL in actions:
+        current_pending = pending_approval(application) if pending is _UNSET else pending
+        if current_pending is not None:
+            actions.remove(Action.REQUEST_APPROVAL)
     return actions
 
 

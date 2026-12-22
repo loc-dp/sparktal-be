@@ -9,23 +9,25 @@ from apps.candidates.models import Application, Stage
 from apps.candidates.stages import STAGE_ORDER, waiting_new
 from apps.hiring.queues import (
     guarantee_focus,
-    job_stage_counts,
     jobs_needing_you,
     partner_counts,
     recruiter_roster,
     stage_notes,
 )
 from apps.jobs.access import job_permissions, jobs_visible_to
-from apps.jobs.comments import unanswered_counts
 from apps.jobs.models import (
     ChangeKind,
     ChangeStatus,
     Job,
-    JobChangeRequest,
     JobStatus,
 )
 from apps.jobs.proposals import change_requests_visible_to, is_admin
-from apps.jobs.queries import annotate_guarantee, annotate_job_metrics, guarantee_of
+from apps.jobs.queries import (
+    annotate_guarantee,
+    annotate_job_metrics,
+    guarantee_of,
+    stage_count_name,
+)
 
 MAX_ACTIONS = 5
 PIPELINE_STAGES = [*STAGE_ORDER, Stage.REJECTED]
@@ -65,10 +67,7 @@ def active_jobs(user: User, today: date) -> list[dict[str, Any]]:
     queryset = annotate_guarantee(
         annotate_job_metrics(jobs_visible_to(user).filter(status=JobStatus.ACTIVE)), today
     ).order_by(F("new_count").desc(), F("cv_count").desc(), "title")
-    # Counted from the plain visible set: `queryset` carries the metric annotations.
-    unanswered = unanswered_counts(jobs_visible_to(user).filter(status=JobStatus.ACTIVE))
     jobs = list(queryset)
-    stages = job_stage_counts(job.pk for job in jobs)
     partners = partner_counts(job.pk for job in jobs)
     needing = jobs_needing_you(user, timezone.now())
     return [
@@ -79,8 +78,10 @@ def active_jobs(user: User, today: date) -> list[dict[str, Any]]:
             "days_open": getattr(job, "days_open", 0) or 0,
             "cv_count": getattr(job, "cv_count", 0) or 0,
             "new_count": getattr(job, "new_count", 0) or 0,
-            "unanswered_questions": unanswered.get(job.pk, 0),
-            "stage_counts": stages[job.pk],
+            "unanswered_questions": getattr(job, "unanswered_questions", 0) or 0,
+            "stage_counts": {
+                str(stage): getattr(job, stage_count_name(stage), 0) or 0 for stage in Stage.values
+            },
             "recruiter_count": partners.get(job.pk, 0),
             "needs_you": job.pk in needing,
             "guarantee": guarantee_of(job, today),
@@ -102,65 +103,77 @@ def _review_detail(count: int) -> str:
 
 def actions(user: User) -> list[dict[str, Any]]:
     visible = jobs_visible_to(user)
+    items: list[dict[str, Any]] = []
     # Whoever may post it is asked to; the creator who may not is told who is holding it.
-    submitted = [
-        {
-            "kind": "job_submitted",
-            "title": job.title,
-            "detail": "Waiting for you to post" if can_post else "Waiting for your company admin",
-            "href": f"/jobs/{job.pk}/edit" if can_post else f"/jobs/{job.pk}",
-        }
-        for job in visible.filter(status=JobStatus.SUBMITTED).order_by("-created_at")
-        for can_post in [job_permissions(user, job).post]
-    ]
-    proposals: list[JobChangeRequest] = (
-        list(
+    for job in visible.filter(status=JobStatus.SUBMITTED).order_by("-created_at")[:MAX_ACTIONS]:
+        can_post = job_permissions(user, job).post
+        items.append(
+            {
+                "kind": "job_submitted",
+                "title": job.title,
+                "detail": "Waiting for you to post"
+                if can_post
+                else "Waiting for your company admin",
+                "href": f"/jobs/{job.pk}/edit" if can_post else f"/jobs/{job.pk}",
+            }
+        )
+    if len(items) >= MAX_ACTIONS:
+        return items[:MAX_ACTIONS]
+
+    if is_admin(user):
+        remaining = MAX_ACTIONS - len(items)
+        proposals = (
             change_requests_visible_to(user)
             .filter(status=ChangeStatus.PENDING)
             .select_related("requested_by", "job")
-            .order_by("created_at")
+            .order_by("created_at")[:remaining]
         )
-        if is_admin(user)
-        else []
-    )
-    changes = [
-        {
-            "kind": "change_request",
-            "proposal_kind": proposal.kind,
-            "proposed_by": proposal.requested_by.full_name or proposal.requested_by.email,
-            "title": PROPOSAL_TITLES[ChangeKind(proposal.kind)].format(
-                name=proposal.requested_by.full_name or proposal.requested_by.email
-            ),
-            "detail": proposal.job.title,
-            "href": f"/jobs/{proposal.job_id}",
-        }
-        for proposal in proposals
-    ]
-    waiting = [
-        {
-            "kind": "job_pending",
-            "title": job.title,
-            "detail": "Waiting for Sparktal",
-            "href": f"/jobs/{job.pk}",
-        }
-        for job in visible.filter(status=JobStatus.PENDING).order_by("-created_at")
-    ]
+        for proposal in proposals:
+            items.append(
+                {
+                    "kind": "change_request",
+                    "proposal_kind": proposal.kind,
+                    "proposed_by": proposal.requested_by.full_name or proposal.requested_by.email,
+                    "title": PROPOSAL_TITLES[ChangeKind(proposal.kind)].format(
+                        name=proposal.requested_by.full_name or proposal.requested_by.email
+                    ),
+                    "detail": proposal.job.title,
+                    "href": f"/jobs/{proposal.job_id}",
+                }
+            )
+    if len(items) >= MAX_ACTIONS:
+        return items[:MAX_ACTIONS]
+
+    remaining = MAX_ACTIONS - len(items)
+    for job in visible.filter(status=JobStatus.PENDING).order_by("-created_at")[:remaining]:
+        items.append(
+            {
+                "kind": "job_pending",
+                "title": job.title,
+                "detail": "Waiting for Sparktal",
+                "href": f"/jobs/{job.pk}",
+            }
+        )
+    if len(items) >= MAX_ACTIONS:
+        return items[:MAX_ACTIONS]
+
+    remaining = MAX_ACTIONS - len(items)
     busy = (
         visible.filter(status=JobStatus.ACTIVE)
         .annotate(new_count=Count("applications", filter=waiting_new("applications__")))
         .filter(new_count__gt=0)
-        .order_by(F("new_count").desc(), "title")
+        .order_by(F("new_count").desc(), "title")[:remaining]
     )
-    reviews = [
-        {
-            "kind": "new_applicants",
-            "title": job.title,
-            "detail": _review_detail(getattr(job, "new_count", 0)),
-            "href": f"/jobs/{job.pk}/applicants",
-        }
-        for job in busy
-    ]
-    return [*submitted, *changes, *waiting, *reviews][:MAX_ACTIONS]
+    for job in busy:
+        items.append(
+            {
+                "kind": "new_applicants",
+                "title": job.title,
+                "detail": _review_detail(getattr(job, "new_count", 0)),
+                "href": f"/jobs/{job.pk}/applicants",
+            }
+        )
+    return items[:MAX_ACTIONS]
 
 
 def home_payload(user: User, today: date | None = None) -> dict[str, Any]:

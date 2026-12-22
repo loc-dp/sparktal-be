@@ -24,7 +24,15 @@ from apps.accounts.models import User
 from apps.candidates.models import Application, Candidate, CvParse
 from apps.chat.models import Message
 from apps.exports.models import CvExport
-from apps.hiring.models import ApprovalRequest, CandidateNote, Feedback, Placement, StageAction
+from apps.hiring.models import (
+    ApprovalRequest,
+    CandidateNote,
+    Feedback,
+    Interview,
+    Placement,
+    StageAction,
+)
+from apps.jobs.models import JdParse, JobChangeRequest
 from apps.notifications.models import Notification
 from apps.recruiters.models import RecruiterProfile
 
@@ -118,7 +126,8 @@ def _scrub_applications(key: str) -> int:
     target = {**blank, "cv_file": key, "cv_filename": PLACEHOLDER_NAME}
     stale = Application.objects.exclude(**target)
     changed = stale.update(**target)
-    Application.history.exclude(**target).update(**target)
+    history_target = {**target, "rejected_reason": ""}
+    Application.history.exclude(**history_target).update(**history_target)
     return changed
 
 
@@ -136,6 +145,9 @@ def _scrub_files(key: str) -> int:
         .update(attachment=key, attachment_name=PLACEHOLDER_NAME)
     )
     count += CvParse.objects.exclude(file=key, filename=PLACEHOLDER_NAME, fields={}).update(
+        file=key, filename=PLACEHOLDER_NAME, fields={}
+    )
+    count += JdParse.objects.exclude(file=key, filename=PLACEHOLDER_NAME, fields={}).update(
         file=key, filename=PLACEHOLDER_NAME, fields={}
     )
     count += CvExport.objects.exclude(file="").exclude(file__isnull=True).update(file=None)
@@ -161,9 +173,12 @@ def _scrub_notes() -> int:
     """Free text people wrote about candidates and headhunters."""
     return (
         _relabel(Message, "body", "Message")
+        + _blank(Message, "quote_source", "quote_text")
         + _relabel(CandidateNote, "body", "Note")
         + _blank(Feedback, "body")
+        + _blank(Interview, "location")
         + _blank(ApprovalRequest, "note", "decision_note")
+        + _blank(JobChangeRequest, "review_note")
         + _blank(Placement, "outcome_note", "payout_note")
         + _blank(StageAction, "from_rejected_reason")
         + _blank(Application, "rejected_reason")

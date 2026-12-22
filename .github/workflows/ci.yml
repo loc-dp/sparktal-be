@@ -64,6 +64,9 @@ jobs:
       - name: Mypy
         run: uv run mypy .
 
+      - name: Migrations are up to date
+        run: uv run python manage.py makemigrations --check --dry-run
+
       - name: OpenAPI schema is up to date
         run: |
           uv run python manage.py spectacular --file /tmp/openapi.yaml --validate --fail-on-warn

@@ -3,9 +3,11 @@ from dataclasses import dataclass
 from django.contrib.postgres.search import SearchQuery
 from django.core.exceptions import ValidationError
 
+from apps.candidates.duplicates import normalise_name
 from apps.candidates.models import SEARCH_CONFIG
 
 MAX_TOKENS = 12
+MAX_QUERY_CHARS = 500
 SYNTAX_ERROR = "Check the Boolean syntax."
 OPERATORS = {"AND", "OR", "NOT"}
 
@@ -110,15 +112,19 @@ class _Parser:
             return inner
         if token.kind == ")":
             raise _fail()
+        normalised = normalise_name(token.value)
         return SearchQuery(
-            token.value,
+            normalised or token.value,
             config=SEARCH_CONFIG,
             search_type="phrase" if token.kind == "phrase" else "plain",
         )
 
 
 def parse_boolean(query: str) -> SearchQuery | None:
-    tokens = lex(query or "")
+    raw = query or ""
+    if len(raw) > MAX_QUERY_CHARS:
+        raise _fail()
+    tokens = lex(raw)
     if not tokens:
         return None
     if len(tokens) > MAX_TOKENS:

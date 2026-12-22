@@ -15,14 +15,13 @@ class CandidateAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
 
 @admin.register(Application)
 class ApplicationAdmin(SimpleHistoryAdmin):  # type: ignore[misc]
-    """Until recruiters can submit CVs themselves, staff move stages here."""
+    """Read-only stage in admin: stage moves must go through `apps.hiring.workflow`."""
 
     list_display = ("candidate", "job", "recruiter", "stage", "submitted_at", "is_duplicate")
     list_filter = ("stage", "is_duplicate", "job__company")
-    list_editable = ("stage",)
     search_fields = ("candidate__full_name", "job__title")
     autocomplete_fields = ("job", "candidate", "recruiter")
-    readonly_fields = ("submitted_at", "stage_changed_at")
+    readonly_fields = ("stage", "submitted_at", "stage_changed_at")
 
 
 @admin.register(CvParse)

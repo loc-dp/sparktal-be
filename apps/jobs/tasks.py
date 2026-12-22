@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.core.documents import ClaudeRead, extract_text
 from apps.jobs.jd_fields import OfficeRef, has_content, normalize_jd
 from apps.jobs.jd_parsing import llm_extract
-from apps.jobs.models import JdParse
+from apps.jobs.models import JdParse, JdParseStatus
 
 logger = logging.getLogger(__name__)
 UNREADABLE = "We couldn't read that job description. Fill the form in yourself."
@@ -32,11 +32,16 @@ def offices_of(attempt: JdParse) -> list[OfficeRef]:
 
 @shared_task(name="jobs.parse_jd")
 def parse_jd(parse_id: str) -> None:
-    attempt = JdParse.objects.select_related("company").filter(pk=parse_id).first()
-    if attempt is None:
-        logger.warning("JD parse %s no longer exists", parse_id)
+    claimed = JdParse.objects.filter(pk=parse_id, status=JdParseStatus.QUEUED).update(
+        status=JdParseStatus.RUNNING, started_at=timezone.now()
+    )
+    if not claimed:
+        if not JdParse.objects.filter(pk=parse_id).exists():
+            logger.warning("JD parse %s no longer exists", parse_id)
+        else:
+            logger.info("JD parse %s already claimed or finished; skipping", parse_id)
         return
-    attempt.mark_running()
+    attempt = JdParse.objects.select_related("company").get(pk=parse_id)
     try:
         with attempt.file.open("rb") as handle:
             text = extract_text(handle)
@@ -62,8 +67,10 @@ def purge_stale_jd_parses() -> int:
     """Delete parses older than JD_PARSE_TTL, whatever their status, with their files."""
     removed = 0
     for attempt in JdParse.objects.filter(created_at__lt=timezone.now() - JD_PARSE_TTL).iterator():
-        if attempt.file:
-            attempt.file.delete(save=False)
+        file_name = attempt.file.name if attempt.file else ""
+        storage = attempt.file.storage if file_name else None
         attempt.delete()
+        if storage is not None and file_name:
+            storage.delete(file_name)
         removed += 1
     return removed

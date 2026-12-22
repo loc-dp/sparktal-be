@@ -22,7 +22,7 @@ from rest_framework.generics import (
     RetrieveUpdateDestroyAPIView,
 )
 from rest_framework.parsers import MultiPartParser
-from rest_framework.permissions import AllowAny, BasePermission
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle
@@ -159,7 +159,7 @@ class StableOrderingFilter(OrderingFilter):
     post=extend_schema(operation_id="jobs_create", tags=["jobs"]),
 )
 class JobListCreateView(ListCreateAPIView[Job]):
-    permission_classes = (CanAddJob,)
+    permission_classes = (IsAuthenticated, CanAddJob)
     filter_backends = (DjangoFilterBackend, StableOrderingFilter)
     filterset_class = JobFilterSet
     ordering_fields = (
@@ -253,10 +253,13 @@ class PublicJobView(RetrieveAPIView[Job]):
     serializer_class = PublicJobSerializer
     permission_classes = (AllowAny,)
     authentication_classes = ()
+    throttle_scope = "public_job"
     lookup_field = "share_token"
 
     def get_queryset(self) -> QuerySet[Job]:
-        return Job.objects.filter(status=JobStatus.ACTIVE).select_related("company")
+        return Job.objects.filter(status=JobStatus.ACTIVE, deleted_at__isnull=True).select_related(
+            "company", "office"
+        )
 
 
 @extend_schema_view(
@@ -486,11 +489,16 @@ class MarketplaceLeaveView(MarketplaceActionView):
         recruiter = _recruiter(self)
         # Any job they are on, closed or deleted too: they may always step off it.
         job = get_object_or_404(jobs_joined_by(recruiter), pk=pk)
-        assignment = get_object_or_404(
-            JobAssignment, job=job, recruiter=recruiter, left_at__isnull=True
-        )
-        assignment.left_at = timezone.now()
-        assignment.save(update_fields=["left_at"])
+        with transaction.atomic():
+            Job.objects.select_for_update().get(pk=job.pk)
+            assignment = get_object_or_404(
+                JobAssignment.objects.select_for_update(),
+                job=job,
+                recruiter=recruiter,
+                left_at__isnull=True,
+            )
+            assignment.left_at = timezone.now()
+            assignment.save(update_fields=["left_at"])
         payload = {"assignment_id": assignment.pk, "joined": False, "left_at": assignment.left_at}
         return Response(LeaveResultSerializer(payload).data)
 

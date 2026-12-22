@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any, cast
+from uuid import UUID
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
@@ -383,16 +384,24 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
     def get_cv_kind(self, application: Application) -> str:
         return cv_kind_of(application)
 
+    def _pending_approval(self, application: Application) -> ApprovalRequest | None:
+        cache: dict[UUID, ApprovalRequest | None] = self.__dict__.setdefault(
+            "_pending_approval_cache", {}
+        )
+        if application.pk not in cache:
+            cache[application.pk] = pending_approval(application)
+        return cache[application.pk]
+
     @extend_schema_field(PendingApprovalSerializer(allow_null=True))
     def get_pending_approval(self, application: Application) -> Any:
-        approval = pending_approval(application)
+        approval = self._pending_approval(application)
         if approval is None:
             return None
         return PendingApprovalSerializer(approval, context=self.context).data
 
     @extend_schema_field(DeclineSerializer(allow_null=True))
     def get_last_decline(self, application: Application) -> Any:
-        decline = last_decline(application)
+        decline = last_decline(application, pending=self._pending_approval(application))
         return None if decline is None else DeclineSerializer(decline).data
 
     @extend_schema_field(StageEntrySerializer(many=True))
@@ -403,7 +412,12 @@ class ApplicationDetailSerializer(serializers.ModelSerializer[Application]):
         serializers.ListField(child=serializers.ChoiceField(choices=Action.choices))
     )
     def get_actions(self, application: Application) -> list[str]:
-        return [str(action) for action in available_actions(application)]
+        return [
+            str(action)
+            for action in available_actions(
+                application, pending=self._pending_approval(application)
+            )
+        ]
 
     @extend_schema_field(CompanyPlacementSerializer(allow_null=True))
     def get_placement(self, application: Application) -> Any:
@@ -594,6 +608,9 @@ class DiscussionMessageCreateSerializer(serializers.Serializer[object]):
         error_messages={"blank": EMPTY_DISCUSSION, "required": EMPTY_DISCUSSION},
     )
     mentions = mentions_field()
+    client_id = serializers.CharField(
+        max_length=64, required=False, write_only=True, allow_blank=True
+    )
 
     def validate_body(self, value: str) -> str:
         cleaned = sanitise_body(value)

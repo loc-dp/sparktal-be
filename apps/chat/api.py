@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, cast
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, QuerySet
 from django.http import FileResponse, Http404
 from django.utils import timezone
@@ -35,6 +35,7 @@ from apps.chat.serializers import (
     ReadSerializer,
 )
 from apps.core.http import content_disposition
+from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.discussion import post_system_message
 
 # Stored in English, like every system line; the frontend translates it.
@@ -174,7 +175,9 @@ def announce_ops_joined(channel: Channel) -> None:
         responses={201: MessageSerializer},
     ),
 )
-class ChannelMessagesView(APIView):
+class ChannelMessagesView(WriteScopedThrottleMixin, APIView):
+    throttle_scope = "chat_message"
+
     def get(self, request: Request, pk: Any) -> Response:
         channel = get_channel_or_404(request, pk)
         return Response(message_page(request, channel))
@@ -185,10 +188,13 @@ class ChannelMessagesView(APIView):
             data=request.data, context={"request": request, "channel": channel}
         )
         serializer.is_valid(raise_exception=True)
+        client_id = (serializer.validated_data.get("client_id") or "").strip() or None
         with transaction.atomic():
             if is_sparktal_staff(request.user):
                 announce_ops_joined(channel)
             message = serializer.save()
+            if client_id:
+                message._client_id = client_id  # type: ignore[attr-defined]
             # The message reaches the sockets before the notification about it does.
             transaction.on_commit(lambda: broadcast_message(message), robust=True)
             announce(message, channel)
@@ -232,14 +238,26 @@ class ChannelReadView(APIView):
         channel = get_channel_or_404(request, pk)
         serializer = ReadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        moment = serializer.validated_data.get("last_read_at") or timezone.now()
+        now = timezone.now()
+        requested = serializer.validated_data.get("last_read_at")
+        moment = min(requested, now) if requested is not None else now
         user = cast(User, request.user)
-        marker, created = ChannelRead.objects.get_or_create(
-            channel=channel, user=user, defaults={"last_read_at": moment}
-        )
-        if not created and moment > marker.last_read_at:
-            marker.last_read_at = moment
-            marker.save(update_fields=["last_read_at"])
+        with transaction.atomic():
+            try:
+                marker, created = ChannelRead.objects.get_or_create(
+                    channel=channel, user=user, defaults={"last_read_at": moment}
+                )
+            except IntegrityError:
+                marker = ChannelRead.objects.get(channel=channel, user=user)
+                created = False
+            if not created:
+                updated = ChannelRead.objects.filter(pk=marker.pk, last_read_at__lt=moment).update(
+                    last_read_at=moment
+                )
+                if updated:
+                    marker.last_read_at = moment
+                else:
+                    marker.refresh_from_db(fields=["last_read_at"])
         fresh = with_unread_count(Channel.objects.filter(pk=channel.pk), user).get()
         unread_count = cast(Any, fresh).unread_count
         return Response({"last_read_at": marker.last_read_at, "unread_count": unread_count})

@@ -4,8 +4,10 @@ import re
 import unicodedata
 from datetime import datetime
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import phonenumbers
+from django.db import connection
 from django.db.models import Q
 from django.utils import timezone
 
@@ -55,6 +57,31 @@ def window_start(months: int = DEFAULT_WINDOW_MONTHS, *, now: datetime | None = 
     return moment.replace(
         year=year, month=month, day=min(moment.day, calendar.monthrange(year, month)[1])
     )
+
+
+def _advisory_lock_key(company_id: UUID, field: str, digest: str) -> int:
+    raw = hashlib.sha256(f"{company_id}:{field}:{digest}".encode()).digest()[:8]
+    return int.from_bytes(raw, "big", signed=True)
+
+
+def lock_company_candidate_hashes(company_id: UUID, candidate: "Candidate") -> None:
+    """Acquire transaction-scoped advisory locks for every identity hash of `candidate` within
+    `company_id` in sorted key order so concurrent submissions cannot bypass the 12-month check."""
+    if connection.vendor != "postgresql":
+        return
+    hashes = identity_hashes(candidate)
+    keys = sorted(
+        {
+            _advisory_lock_key(company_id, field, hashes[field])
+            for field in HASH_FIELDS
+            if hashes[field]
+        }
+    )
+    if not keys:
+        return
+    with connection.cursor() as cursor:
+        for key in keys:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
 
 
 def find_duplicate(

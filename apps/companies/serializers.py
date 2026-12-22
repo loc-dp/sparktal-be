@@ -2,6 +2,7 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
 
+from django.db import transaction
 from django.db.models.fields.files import FieldFile
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
@@ -161,9 +162,10 @@ class CompanySerializer(serializers.ModelSerializer[Company]):
 
     def update(self, instance: Company, validated_data: dict[str, Any]) -> Company:
         offices = validated_data.pop("offices", None)
-        company = super().update(instance, validated_data)
-        if offices is not None:
-            self._save_offices(company, offices)
+        with transaction.atomic():
+            company = super().update(instance, validated_data)
+            if offices is not None:
+                self._save_offices(company, offices)
         return company
 
     def _save_offices(self, company: Company, offices: list[dict[str, Any]]) -> None:

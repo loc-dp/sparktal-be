@@ -119,28 +119,40 @@ def add_comment(
     The caller has checked that `author` can read the thread (a 404 otherwise) and has
     validated `body`.
     """
-    if not is_live(job):
-        raise CommentRejected(JOB_READ_ONLY)
-    from_recruiter = _is_recruiter(author)
-    if from_recruiter and not is_assigned(approved_recruiter(author), job):
-        raise CommentRejected(NOT_ASSIGNED)
-    if parent is not None and (
-        parent.parent_id is not None
-        or parent.job_id != job.pk
-        or parent.hidden_at is not None
-        or parent.deleted_at is not None
-    ):
-        raise CommentRejected(CANNOT_REPLY)
-    comment = JobComment.objects.create(
-        job=job, author=author, from_recruiter=from_recruiter, parent=parent, body=body
-    )
-    transaction.on_commit(lambda: notify_comment_posted(comment))
-    if from_recruiter and parent is None:
-        emit_question(comment)
-    elif not from_recruiter and parent is not None and parent.from_recruiter:
-        # Only an answer to a headhunter's question tells headhunters; a reply under the
-        # company's own announcement is no answer.
-        emit_answer(comment)
+    with transaction.atomic():
+        locked_job = Job.objects.select_for_update().get(pk=job.pk)
+        if not is_live(locked_job):
+            raise CommentRejected(JOB_READ_ONLY)
+        from_recruiter = _is_recruiter(author)
+        if from_recruiter and not is_assigned(approved_recruiter(author), locked_job):
+            raise CommentRejected(NOT_ASSIGNED)
+        locked_parent = (
+            JobComment.objects.select_for_update().filter(pk=parent.pk).first()
+            if parent is not None
+            else None
+        )
+        if parent is not None and (
+            locked_parent is None
+            or locked_parent.parent_id is not None
+            or locked_parent.job_id != locked_job.pk
+            or locked_parent.hidden_at is not None
+            or locked_parent.deleted_at is not None
+        ):
+            raise CommentRejected(CANNOT_REPLY)
+        comment = JobComment.objects.create(
+            job=locked_job,
+            author=author,
+            from_recruiter=from_recruiter,
+            parent=locked_parent,
+            body=body,
+        )
+        transaction.on_commit(lambda: notify_comment_posted(comment), robust=True)
+        if from_recruiter and locked_parent is None:
+            emit_question(comment)
+        elif not from_recruiter and locked_parent is not None and locked_parent.from_recruiter:
+            # Only an answer to a headhunter's question tells headhunters; a reply under the
+            # company's own announcement is no answer.
+            emit_answer(comment)
     return comment
 
 

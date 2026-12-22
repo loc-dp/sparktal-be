@@ -2,12 +2,15 @@ from typing import Any
 
 from django import forms
 from django.contrib import admin, messages
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest
 from rest_framework.exceptions import ValidationError as ApiValidationError
 
 from apps.accounts.models import User
-from apps.recruiters.models import RecruiterProfile
+from apps.accounts.sessions import end_sessions
+from apps.chat.events import close_sockets
+from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.provisioning import (
     INVITE_FAILED,
     InviteFailed,
@@ -103,7 +106,14 @@ class RecruiterProfileAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     ) -> None:
         if not change:
             return  # `RecruiterAddForm.clean` has already saved the account and sent the invite
+        previous_status = (
+            RecruiterProfile.objects.filter(pk=obj.pk).values_list("status", flat=True).first()
+        )
         super().save_model(request, obj, form, change)
+        if previous_status != RecruiterStatus.REJECTED and obj.status == RecruiterStatus.REJECTED:
+            end_sessions(obj.user)
+            user = obj.user
+            transaction.on_commit(lambda: close_sockets(user), robust=True)
 
     @admin.action(description="Approve selected recruiters", permissions=["change"])
     def approve_profiles(self, request: HttpRequest, queryset: QuerySet[RecruiterProfile]) -> None:

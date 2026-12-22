@@ -14,15 +14,19 @@ def group_name(user: User) -> str:
     return f"user_{user.pk.hex}"
 
 
-def message_event(message: Message) -> dict[str, Any]:
+def message_event(message: Message, *, client_id: str | None = None) -> dict[str, Any]:
     from apps.chat.serializers import MessageSerializer
 
     serialized = json.loads(JSONRenderer().render(MessageSerializer(message).data))
-    return {
+    resolved_client_id = client_id or getattr(message, "_client_id", None)
+    payload: dict[str, Any] = {
         "type": "chat.message",
         "channel_id": str(message.channel_id),
         "message": serialized,
     }
+    if resolved_client_id:
+        payload["client_id"] = resolved_client_id
+    return payload
 
 
 def push_to_user(user: User, payload: dict[str, Any]) -> None:
@@ -33,8 +37,8 @@ def push_to_user(user: User, payload: dict[str, Any]) -> None:
     async_to_sync(layer.group_send)(group_name(user), {"type": "event.push", "payload": payload})
 
 
-def broadcast_message(message: Message) -> None:
-    payload = message_event(message)
+def broadcast_message(message: Message, *, client_id: str | None = None) -> None:
+    payload = message_event(message, client_id=client_id)
     for user in channel_audience(message.channel):
         push_to_user(user, payload)
 

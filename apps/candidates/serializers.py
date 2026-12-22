@@ -52,7 +52,11 @@ class DuplicateOwnerSerializer(serializers.Serializer[object]):
 
 def duplicate_owner_of(application: Application, context: Mapping[str, Any]) -> Any:
     """The `duplicate_owner` field of a company serializer, for the requesting user."""
-    owner = duplicate_owner(application, context["request"].user)
+    owner = duplicate_owner(
+        application,
+        context["request"].user,
+        visible_job_ids=context.get("visible_job_ids"),
+    )
     return None if owner is None else DuplicateOwnerSerializer(owner).data
 
 
@@ -190,23 +194,23 @@ class CvParseCreateSerializer(serializers.Serializer[CvParse]):
         owner = self.context["recruiter"]
         filename = upload.name or "cv.pdf"
         file_sha256 = sha256_of(upload)
-        earlier = earlier_read(owner, file_sha256)
-        if earlier is not None:
-            now = timezone.now()
-            return CvParse.objects.create(
-                owner=owner,
-                filename=filename,
-                file_sha256=file_sha256,
-                reused=True,
-                status=CvParseStatus.DONE,
-                fields=earlier.fields,
-                reader=earlier.reader,
-                started_at=now,
-                finished_at=now,
-            )
         with transaction.atomic():
-            # Lock the recruiter so two uploads at once cannot both slip under the limit.
+            # Lock the recruiter so concurrent uploads share dedup and cannot slip under the limit.
             RecruiterProfile.objects.select_for_update().get(pk=owner.pk)
+            earlier = earlier_read(owner, file_sha256)
+            if earlier is not None:
+                now = timezone.now()
+                return CvParse.objects.create(
+                    owner=owner,
+                    filename=filename,
+                    file_sha256=file_sha256,
+                    reused=True,
+                    status=CvParseStatus.DONE,
+                    fields=earlier.fields,
+                    reader=earlier.reader,
+                    started_at=now,
+                    finished_at=now,
+                )
             if parses_started(owner) >= settings.CV_PARSE_DAILY_LIMIT:
                 raise CvParseQuotaExceeded
             return CvParse.objects.create(

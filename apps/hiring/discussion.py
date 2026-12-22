@@ -19,6 +19,7 @@ def post_message(
     body: str,
     kind: str = MessageKind.USER,
     mentions: Sequence[User] = (),
+    client_id: str | None = None,
 ) -> Message:
     """Write into the candidate's thread. A person's message also tells the other side, and
     anyone in `mentions` (already checked by the caller)."""
@@ -27,11 +28,13 @@ def post_message(
         message = Message.objects.create(
             channel=channel, application=application, author=author, kind=kind, body=body
         )
+        if client_id:
+            message._client_id = client_id  # type: ignore[attr-defined]
         if mentions:
             message.mentions.set(mentions)
-    transaction.on_commit(lambda: broadcast_message(message), robust=True)
-    if kind == MessageKind.USER and author is not None:
-        announce(message, channel)
+        transaction.on_commit(lambda: broadcast_message(message), robust=True)
+        if kind == MessageKind.USER and author is not None:
+            announce(message, channel)
     return message
 
 

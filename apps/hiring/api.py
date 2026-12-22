@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, cast
 
+from django.core.cache import cache
 from django.db.models import QuerySet
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
@@ -36,6 +37,7 @@ from apps.companies.access import membership_of
 from apps.core.documents import extract_text
 from apps.core.http import content_disposition
 from apps.core.pagination import DefaultPagination
+from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.access import (
     DETAIL_HINTS,
     company_application_or_404,
@@ -471,8 +473,10 @@ class InterviewFeedbackView(APIView):
         responses={201: MessageSerializer},
     ),
 )
-class DiscussionView(APIView):
+class DiscussionView(WriteScopedThrottleMixin, APIView):
     """The candidate's chat thread seen from the candidate, with its id. Both sides can post."""
+
+    throttle_scope = "chat_message"
 
     def get(self, request: Request, pk: Any) -> Response:
         application = shared_application_or_404(acting_user(request), pk)
@@ -488,8 +492,13 @@ class DiscussionView(APIView):
         mentions = resolve_mentions(
             user, application.job, payload.validated_data.get("mentions", [])
         )
+        client_id = (payload.validated_data.get("client_id") or "").strip() or None
         message = post_message(
-            application, author=user, body=payload.validated_data["body"], mentions=mentions
+            application,
+            author=user,
+            body=payload.validated_data["body"],
+            mentions=mentions,
+            client_id=client_id,
         )
         return Response(
             MessageSerializer(message, context={"request": request}).data,
@@ -523,6 +532,9 @@ class CvInlineView(APIView):
         return response
 
 
+CV_TEXT_CACHE_TTL = 24 * 60 * 60
+
+
 @extend_schema_view(
     get=extend_schema(
         tags=["hiring"], operation_id="applications_cv_text_retrieve", responses=CvTextSerializer
@@ -531,15 +543,22 @@ class CvInlineView(APIView):
 class CvTextView(APIView):
     """The CV's text layer: how a DOCX is shown. Empty for DOC files and scans."""
 
+    throttle_scope = "cv_text"
+
     def get(self, request: Request, pk: Any) -> Response:
         application = shared_application_or_404(acting_user(request), pk)
         if not application.cv_file:
             raise Http404
+        cache_key = f"cv_text:{application.pk}:{application.cv_file.name}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(CvTextSerializer({"text": cached}).data)
         try:
             with application.cv_file.open("rb") as handle:
                 extracted = extract_text(handle)
         except (FileNotFoundError, OSError) as error:
             raise Http404 from error
+        cache.set(cache_key, extracted, timeout=CV_TEXT_CACHE_TTL)
         return Response(CvTextSerializer({"text": extracted}).data)
 
 

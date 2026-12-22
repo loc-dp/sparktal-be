@@ -2,10 +2,18 @@ import tempfile
 from pathlib import Path
 
 from .base import *  # noqa: F403
-from .base import MIDDLEWARE
+from .base import DATABASES, MIDDLEWARE, REST_FRAMEWORK
 
 DEBUG = False
 API_DOCS_ENABLED = False
+DATABASES = {
+    **DATABASES,
+    "default": {**DATABASES["default"], "CONN_MAX_AGE": 0},
+}
+REST_FRAMEWORK = {
+    **REST_FRAMEWORK,
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+}
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 MEDIA_ROOT = Path(tempfile.mkdtemp(prefix="sparktal-test-media-"))

@@ -50,6 +50,7 @@ class Interview(models.Model):
 
     class Meta:
         ordering = ("round",)
+        indexes = (models.Index(fields=("application", "starts_at"), name="hiring_iv_app_starts"),)
         constraints = (
             models.UniqueConstraint(fields=("application", "round"), name="hiring_interview_round"),
             models.CheckConstraint(
@@ -124,6 +125,13 @@ class ApprovalRequest(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
+        indexes = (
+            models.Index(
+                fields=("approver", "created_at"),
+                condition=Q(status="pending"),
+                name="hiring_appr_pending_approver",
+            ),
+        )
         constraints = (
             models.UniqueConstraint(
                 fields=("application",),
@@ -179,6 +187,16 @@ class Placement(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("outcome", "start_date"), name="hiring_place_outcome_start"),
+            models.Index(
+                fields=("paid_at",),
+                condition=Q(outcome=""),
+                name="hiring_place_active_paid",
+            ),
+        )
 
     def __str__(self) -> str:
         return f"{self.start_date} · {self.application_id}"

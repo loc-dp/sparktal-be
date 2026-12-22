@@ -5178,6 +5178,10 @@ components:
             format: uuid
           writeOnly: true
           maxItems: 50
+        client_id:
+          type: string
+          writeOnly: true
+          maxLength: 64
       required:
       - body
     DiscussionPage:
@@ -6879,6 +6883,10 @@ components:
             format: uuid
           writeOnly: true
           maxItems: 50
+        client_id:
+          type: string
+          writeOnly: true
+          maxLength: 64
     MessageKindEnum:
       enum:
       - user

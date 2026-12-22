@@ -41,6 +41,9 @@ class RecruiterProfile(models.Model):
 
     class Meta:
         ordering = ("nickname",)
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=("status", "submitted_at"), name="recruiter_status_submitted"),
+        ]
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(Lower("nickname"), name="recruiter_nickname_ci")
         ]

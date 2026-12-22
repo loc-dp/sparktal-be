@@ -10,6 +10,7 @@ from django.utils.text import capfirst
 from apps.accounts.models import User, UserKind
 from apps.companies.models import CompanyRole
 from apps.core.emails import build_email
+from apps.core.tasks import send_email_task
 from apps.jobs.access import can_change_job, members_who_can_view
 from apps.jobs.bounty import commission_estimate, commission_is_exact
 from apps.jobs.models import (
@@ -32,6 +33,29 @@ def send_safely(message: EmailMultiAlternatives) -> None:
         logger.exception(
             "Could not send email %r to %d recipient(s)", message.subject, len(message.to)
         )
+
+
+def send_email_async(message: EmailMultiAlternatives) -> None:
+    """Queue a non-blocking notification email on Celery; fall back to `send_safely` if the
+    broker is unavailable, never raising inside an HTTP request."""
+    html_body = next(
+        (str(content) for content, mimetype in message.alternatives if mimetype == "text/html"),
+        None,
+    )
+    try:
+        send_email_task.delay(
+            subject=str(message.subject),
+            body=str(message.body),
+            from_email=str(message.from_email or settings.DEFAULT_FROM_EMAIL),
+            to=list(message.to),
+            html_body=html_body,
+        )
+    except Exception:
+        logger.exception(
+            "Could not queue notification email to %d recipient(s); falling back to sync send",
+            len(message.to),
+        )
+        send_safely(message)
 
 
 def _admins_who_can_view(job: Job) -> list[User]:
@@ -61,7 +85,7 @@ def notify_admins_job_submitted(job: Job) -> None:
         except Exception:
             logger.exception("Could not build the job submitted email for %s", admin.pk)
             continue
-        send_safely(message)
+        send_email_async(message)
 
 
 def _person(user: User) -> str:
@@ -88,7 +112,7 @@ def notify_admins_change_requested(change: JobChangeRequest) -> None:
         except Exception:
             logger.exception("Could not build the change requested email for %s", admin.pk)
             continue
-        send_safely(message)
+        send_email_async(message)
 
 
 def notify_requester_change_decided(change: JobChangeRequest) -> None:
@@ -111,7 +135,7 @@ def notify_requester_change_decided(change: JobChangeRequest) -> None:
     except Exception:
         logger.exception("Could not prepare the change decided email for %s", change.pk)
         return
-    send_safely(message)
+    send_email_async(message)
 
 
 def ops_job_url(job: Job) -> str:
@@ -146,7 +170,7 @@ def _notify_ops(template_prefix: str, job: Job, **context: object) -> None:
     except Exception:
         logger.exception("Could not build the %s email for job %s", template_prefix, job.pk)
         return
-    send_safely(message)
+    send_email_async(message)
 
 
 def notify_ops_job_queued(job: Job) -> None:
@@ -190,7 +214,7 @@ def notify_recruiter_assigned(assignment: JobAssignment) -> None:
     except Exception:
         logger.exception("Could not prepare the assigned email for %s", assignment.pk)
         return
-    send_safely(message)
+    send_email_async(message)
 
 
 ANOTHER_HEADHUNTER = "Another headhunter"
@@ -303,4 +327,4 @@ def notify_comment_posted(comment: JobComment) -> None:
             logger.exception("Could not build the comment email for %s", user.pk)
             continue
         told.add(address)
-        send_safely(message)
+        send_email_async(message)

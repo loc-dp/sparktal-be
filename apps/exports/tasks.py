@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.candidates.models import Application, Stage
-from apps.exports.constants import EXPORT_TTL
+from apps.exports.constants import EXPORT_TTL, MAX_EXPORT_FILES
 from apps.exports.models import CvExport, CvExportStatus
 from apps.exports.naming import unique_entry_names
 
@@ -52,7 +52,7 @@ def applications_for(export: CvExport) -> list[Application]:
         queryset = queryset.filter(id__in=export.application_ids)
     else:
         queryset = queryset.exclude(stage=Stage.REJECTED)
-    return list(queryset.order_by("-submitted_at"))
+    return list(queryset.order_by("-submitted_at")[:MAX_EXPORT_FILES])
 
 
 def manifest_csv(applications: list[Application], names: list[str]) -> bytes:
@@ -98,8 +98,17 @@ def zip_filename(export: CvExport) -> str:
 
 @shared_task(name="exports.build_cv_export")
 def build_cv_export(export_id: str) -> str:
+    claimed = CvExport.objects.filter(pk=export_id, status=CvExportStatus.QUEUED).update(
+        status=CvExportStatus.RUNNING
+    )
+    if not claimed:
+        existing = CvExport.objects.filter(pk=export_id).values_list("status", flat=True).first()
+        if existing is None:
+            logger.warning("CV export %s no longer exists", export_id)
+            return ""
+        logger.info("CV export %s already claimed or finished (%s); skipping", export_id, existing)
+        return existing
     export = CvExport.objects.select_related("job").get(pk=export_id)
-    export.mark_running()
     try:
         applications = applications_for(export)
         if not applications:
@@ -137,8 +146,10 @@ def purge_expired_cv_exports() -> int:
         created_at__lt=now - EXPORT_TTL,
     )
     for export in stale.distinct().iterator():
-        if export.file:
-            export.file.delete(save=False)
+        file_name = export.file.name if export.file else ""
+        storage = export.file.storage if file_name else None
         export.delete()
+        if storage is not None and file_name:
+            storage.delete(file_name)
         removed += 1
     return removed

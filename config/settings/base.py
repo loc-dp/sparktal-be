@@ -95,16 +95,17 @@ TEMPLATES = [
 ]
 
 DATABASES = {
-    "default": env.db(
-        "DATABASE_URL", default="postgres://sparktal:sparktal@localhost:5432/sparktal"
-    ),
+    "default": {
+        **env.db("DATABASE_URL", default="postgres://sparktal:sparktal@localhost:5432/sparktal"),
+        "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60),
+        "CONN_HEALTH_CHECKS": True,
+    },
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_USER_MODEL = "accounts.User"
 AUTHENTICATION_BACKENDS = [
     "rules.permissions.ObjectPermissionBackend",
-    "guardian.backends.ObjectPermissionBackend",
     "django.contrib.auth.backends.ModelBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
@@ -120,6 +121,9 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 ANONYMOUS_USER_NAME = None
+# `guardian` stays in INSTALLED_APPS for historical migration 0006_backfill_teams,
+# but its DB-hitting auth backend is intentionally detached.
+SILENCED_SYSTEM_CHECKS = ["guardian.W001"]
 
 ACCOUNT_ADAPTER = "apps.accounts.adapter.AccountAdapter"
 ACCOUNT_LOGIN_METHODS = {"email"}
@@ -187,6 +191,10 @@ CACHES = {
 
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = env.str("CELERY_RESULT_BACKEND", default=REDIS_URL)
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_SOFT_TIME_LIMIT = env.int("CELERY_TASK_SOFT_TIME_LIMIT", default=120)
+CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=150)
+CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int("CELERY_WORKER_MAX_TASKS_PER_CHILD", default=200)
 CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TIMEZONE = TIME_ZONE
@@ -204,6 +212,11 @@ CELERY_BEAT_SCHEDULE = {
     "purge-stale-jd-parses": {
         "task": "jobs.purge_stale_jd_parses",
         "schedule": crontab(minute=47),
+    },
+    # Daily at 03:15 Asia/Ho_Chi_Minh: prune expired Django sessions.
+    "clear-expired-sessions": {
+        "task": "core.clear_expired_sessions",
+        "schedule": crontab(hour=3, minute=15),
     },
     # Daily at 07:00 Asia/Ho_Chi_Minh (CELERY_TIMEZONE).
     "scan-offer-expiring": {
@@ -266,11 +279,23 @@ REST_FRAMEWORK = {
     "TIME_FORMAT": "%H:%M",
     "TIME_INPUT_FORMATS": ["%H:%M", "%H:%M:%S"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.ScopedRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.AnonRateThrottle",
+    ],
     "DEFAULT_THROTTLE_RATES": {
+        "user": "300/min",
+        "anon": "60/min",
         "cv_parse": "60/hour",
         "jd_parse": "60/hour",
         "job_comment": "30/min",
+        "public_job": "60/min",
+        "company_image": "15/min",
+        "member_invite": "20/hour",
+        "chat_message": "60/min",
+        "cv_submission": "60/hour",
+        "cv_text": "60/min",
     },
 }
 
@@ -311,7 +336,14 @@ SPECTACULAR_SETTINGS = {
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "standard"},
+    },
     "root": {"handlers": ["console"], "level": "INFO"},
 }
 

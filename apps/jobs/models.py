@@ -225,6 +225,19 @@ class Job(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
+        indexes = (
+            models.Index(fields=("company", "status"), name="job_company_status_idx"),
+            models.Index(
+                fields=("status", "posted_at"),
+                condition=Q(deleted_at__isnull=True),
+                name="job_live_posted_idx",
+            ),
+            models.Index(
+                fields=("status", "published_at"),
+                condition=Q(deleted_at__isnull=True),
+                name="job_live_published_idx",
+            ),
+        )
 
     def __str__(self) -> str:
         return f"{self.title} @ {self.company.name}"
@@ -355,6 +368,18 @@ class JobAssignment(models.Model):
 
     class Meta:
         ordering = ("-joined_at", "-id")
+        indexes = (
+            models.Index(
+                fields=("recruiter",),
+                condition=Q(left_at__isnull=True),
+                name="job_assign_active_recruiter",
+            ),
+            models.Index(
+                fields=("job",),
+                condition=Q(left_at__isnull=True),
+                name="job_assign_active_job",
+            ),
+        )
         constraints = (
             models.UniqueConstraint(fields=("job", "recruiter"), name="job_assignment_unique"),
         )
@@ -401,6 +426,10 @@ class JdParse(models.Model):
     class Meta:
         ordering = ("-created_at",)
         verbose_name = "JD parse"
+        indexes = (
+            models.Index(fields=("company", "created_at"), name="jd_parse_company_created_idx"),
+            models.Index(fields=("created_at",), name="jd_parse_created_at_idx"),
+        )
 
     def __str__(self) -> str:
         return f"JD parse {self.pk} · {self.filename} · {self.status}"

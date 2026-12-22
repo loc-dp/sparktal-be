@@ -85,7 +85,12 @@ class Message(models.Model):
     class Meta:
         ordering = ("created_at", "id")
         indexes: ClassVar[list[models.Index]] = [
-            models.Index(fields=["channel", "-created_at"], name="chat_msg_channel_recent")
+            models.Index(fields=["channel", "-created_at"], name="chat_msg_channel_recent"),
+            models.Index(
+                fields=["channel", "created_at"],
+                condition=Q(kind=MessageKind.USER),
+                name="chat_msg_channel_user_created",
+            ),
         ]
 
     def __str__(self) -> str:

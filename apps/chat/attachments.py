@@ -18,6 +18,9 @@ PDF_LEADING_WHITESPACE = b" \t\r\n\x0c"
 PDF_HEADER_WINDOW = 1024
 DOCX_ENTRY = "word/document.xml"
 IMAGE_FORMATS = {".png": {"PNG"}, ".jpg": {"JPEG"}, ".jpeg": {"JPEG"}}
+# Match company logo/banner guards so chat attachments cannot smuggle decompression bombs.
+MAX_SOURCE_PIXELS = 25_000_000
+MAX_SOURCE_SIDE = 12_000
 
 
 def _mismatch(extension: str) -> ValidationError:
@@ -48,8 +51,21 @@ def _check_docx(upload: UploadedFile[Any]) -> None:
 def _check_image(upload: UploadedFile[Any], extension: str) -> None:
     try:
         image = Image.open(upload)
+        width, height = image.size
+        if (
+            width > MAX_SOURCE_SIDE
+            or height > MAX_SOURCE_SIDE
+            or width * height > MAX_SOURCE_PIXELS
+        ):
+            raise _mismatch(extension)
         image.verify()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as error:
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ) as error:
         raise _mismatch(extension) from error
     if image.format not in IMAGE_FORMATS[extension]:
         raise _mismatch(extension)

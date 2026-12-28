@@ -4,7 +4,7 @@ import sentry_sdk
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
-from .base import INSTALLED_APPS, STORAGES, USE_S3, env
+from .base import INSTALLED_APPS, SPARKTAL_OPS_EMAIL, STORAGES, USE_S3, env
 
 DEBUG = False
 # base derives this from DJANGO_DEBUG; production stays off unless API_DOCS_ENABLED says otherwise.
@@ -19,6 +19,10 @@ if not USE_S3:
     raise ImproperlyConfigured(
         "Production stores uploads in S3: set USE_S3=True and the AWS_* keys."
     )
+
+# Without it every email to Sparktal ops is silently skipped.
+if not SPARKTAL_OPS_EMAIL:
+    raise ImproperlyConfigured("SPARKTAL_OPS_EMAIL must be set in production")
 
 # collectstatic fingerprints the files and WhiteNoise serves them, with compression.
 STORAGES = {
@@ -65,4 +69,9 @@ if dsn := env.str("SENTRY_DSN", default=""):
         environment=env.str("SENTRY_ENVIRONMENT", default="production"),
         traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
         send_default_pii=False,
+        # Both are on by default in the SDK, and either can carry CV text.
+        include_local_variables=False,
+        max_request_body_size="never",
+        # The commit the image was built from; the Dockerfile sets it.
+        release=env.str("SENTRY_RELEASE", default="") or None,
     )

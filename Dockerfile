@@ -63,8 +63,12 @@ COPY --chown=root:root --chmod=u=rwX,go=rX . .
 # which exist only at run time.
 RUN DJANGO_SECRET_KEY=build-only EMAIL_HOST=build-only USE_S3=True \
     AWS_STORAGE_BUCKET_NAME=build-only AWS_ACCESS_KEY_ID=build-only \
-    AWS_SECRET_ACCESS_KEY=build-only \
+    AWS_SECRET_ACCESS_KEY=build-only SPARKTAL_OPS_EMAIL=build-only \
     python manage.py collectstatic --noinput
+
+# The deploy scripts pass the commit being built; Sentry reports it as the release.
+ARG GIT_SHA=""
+ENV SENTRY_RELEASE=${GIT_SHA}
 
 USER app
 
@@ -72,8 +76,11 @@ EXPOSE 8000
 
 # UvicornWorker keeps the chat WebSockets working under gunicorn. WEB_CONCURRENCY sets the
 # number of workers, and FORWARDED_ALLOW_IPS lets the reverse proxy name the client's address.
+# Each worker is replaced after 5000 to 6000 requests, so slow memory growth cannot build up; a
+# recycled worker closes its WebSockets and the app reconnects.
 CMD ["gunicorn", "config.asgi:application", \
      "--worker-class", "uvicorn_worker.UvicornWorker", \
      "--bind", "0.0.0.0:8000", \
      "--timeout", "120", \
-     "--access-logfile", "-"]
+     "--access-logfile", "-", \
+     "--max-requests", "5000", "--max-requests-jitter", "1000"]

@@ -4,9 +4,11 @@ from typing import Any
 from django.utils import timezone
 
 from apps.accounts.models import User, UserKind
+from apps.candidates.models import Application
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
 from apps.companies.seed import TEAMS
 from apps.core.seed import DEMO_EMAILS, SeedContext, register_resetter, register_seeder
+from apps.hiring.demo_reset import delete_applications_with_placements
 from apps.jobs.functions import guess_function
 from apps.jobs.models import (
     BountyType,
@@ -400,9 +402,12 @@ def seed(ctx: SeedContext) -> None:
 def reset() -> None:
     """Drop jobs the demo company did not come with (E2E creates and renames some)."""
     JobChangeRequest.objects.filter(job__company__name="Vela Pay").delete()
-    Job.objects.filter(company__name="Vela Pay").exclude(
+    extra = Job.objects.filter(company__name="Vela Pay").exclude(
         title__in=[spec["title"] for spec in JOBS + GROWTH_JOBS]
-    ).delete()
+    )
+    # A job is PROTECTed while it has applications (E2E submits to the jobs it creates).
+    delete_applications_with_placements(Application.objects.filter(job__in=extra))
+    extra.delete()
 
 
 # Headhunters Sparktal assigned, by nickname: the job titles they hold. Every live job has one.

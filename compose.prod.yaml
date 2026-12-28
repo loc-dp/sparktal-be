@@ -11,6 +11,9 @@
 # STACK_NAME and IMAGE_TAG let a second stack (staging) run beside this one on the same host.
 name: ${STACK_NAME:-sparktal-prod}
 
+# Docker does not rotate logs by itself and the VPS disk is small: 3 files of 10 MB per container.
+x-logging: &logging {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
 x-app: &app
   build:
     context: .
@@ -27,6 +30,7 @@ x-app: &app
   security_opt:
     - no-new-privileges:true
   restart: unless-stopped
+  logging: *logging
 
 # Memory caps: the 4GB VPS has no swap, so one runaway container must be killed alone rather
 # than the kernel picking a victim (Postgres included). Staging's compose.vps.yaml overrides them.
@@ -48,6 +52,7 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
   redis:
     image: redis:8.10@sha256:2c2dff791878316e3b083188be0d578423b24813cdda5de0e80ea4f7b3e6bfd6
@@ -65,11 +70,15 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
   migrate:
     <<: *app
     mem_limit: ${MIGRATE_MEM_LIMIT:-512m}
-    command: python manage.py migrate --noinput
+    # A migration waiting for a table lock makes every later query on that table wait behind it,
+    # so it fails after 10 seconds instead. Set with `env`: an `environment:` key here would
+    # replace the anchor's, database URLs included.
+    command: ["env", "PGOPTIONS=-c lock_timeout=10s", "python", "manage.py", "migrate", "--noinput"]
     restart: "no"
     depends_on:
       postgres:

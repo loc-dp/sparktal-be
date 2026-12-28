@@ -12,6 +12,7 @@ from apps.candidates.models import Application, Candidate, Stage
 from apps.companies.models import Location
 from apps.core.seed import DEMO_EMAILS, SeedContext, register_resetter, register_seeder
 from apps.core.testing.pdf import make_pdf
+from apps.hiring.demo_reset import delete_applications_with_placements
 from apps.jobs.models import Job
 from apps.recruiters.models import RecruiterProfile
 
@@ -509,5 +510,7 @@ def seed(ctx: SeedContext) -> None:
 @register_resetter(order=50)
 def reset() -> None:
     """Applications protect the recruiter profile, so they go before the users do."""
-    Application.objects.filter(recruiter__user__email__in=DEMO_EMAILS).delete()
+    delete_applications_with_placements(
+        Application.objects.filter(recruiter__user__email__in=DEMO_EMAILS)
+    )
     Candidate.objects.filter(owner__user__email__in=DEMO_EMAILS).delete()

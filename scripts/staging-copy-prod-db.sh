@@ -3,8 +3,10 @@
 # read (pg_dump). Staging's API, worker and beat are stopped while the copy is restored, then the
 # migrations of the code staging runs are applied, `manage.py scrub_staging` rewrites every
 # personal field, and only then do the services start again: staging never serves raw prod data.
+# A failure between the restore and the end of the scrub drops staging's database and recreates
+# it empty.
 #
-#   scripts/staging-copy-prod-db.sh
+#   scripts/staging-copy-prod-db.sh      (test: bash scripts/tests/test_staging_copy.sh)
 #
 # Guards (checked before anything is dumped): staging's env must set STAGING_SCRUB_ALLOWED=true,
 # EMAIL_BACKEND=apps.core.mail.AllowListEmailBackend, STAGING_KEEP_EMAILS, STAGING_STAFF_PASSWORD,
@@ -23,8 +25,8 @@ KEY="${DEPLOY_SSH_KEY:-$HOME/.ssh/id_ed25519_vpsdime}"
 # a file: an exec left on stdin would swallow the rest of the script.
 ssh -i "$KEY" -o BatchMode=yes "$HOST" bash -s <<'REMOTE'
 set -euo pipefail
-PROD=/srv/sparktal/sparktal-be
-STG=/srv/sparktal-stg/sparktal-be
+PROD="${STAGING_COPY_PROD_DIR:-/srv/sparktal/sparktal-be}"
+STG="${STAGING_COPY_STG_DIR:-/srv/sparktal-stg/sparktal-be}"
 # Prefixes copied from production's bucket: company images only (see the models' upload_to).
 COPY_PREFIXES="companies/logos/ companies/banners/"
 
@@ -51,21 +53,42 @@ stg() {
   (cd "$STG" && docker compose --env-file .env.production "${files[@]}" "$@")
 }
 
+U=$(getv "$STG" POSTGRES_USER); D=$(getv "$STG" POSTGRES_DB)
 DUMP=$(mktemp /tmp/sparktal-prod-copy.XXXXXX)
-trap 'rm -f "$DUMP"' EXIT
+
+RAW=0 # 1 while staging's database may hold unscrubbed production rows
+recreate_db() {
+  stg exec -T postgres psql -U "$U" -d postgres -q -v ON_ERROR_STOP=1 \
+    -c "DROP DATABASE IF EXISTS \"$D\" WITH (FORCE)" -c "CREATE DATABASE \"$D\"" < /dev/null
+}
+cleanup() {
+  local status=$?
+  set +e
+  if [ "$RAW" = 1 ]; then
+    if recreate_db > /dev/null 2>&1; then
+      echo "copy: failed before the scrub finished; staging's database is now empty" >&2
+    else
+      echo "copy: COULD NOT DROP $D on staging: it holds unscrubbed production data, drop it before anything starts there" >&2
+    fi
+  fi
+  rm -f "$DUMP"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+trap '' PIPE # a dropped SSH session must still reach cleanup
 
 echo "copy: dumping production"
 prod exec -T postgres pg_dump -U "$(getv "$PROD" POSTGRES_USER)" -d "$(getv "$PROD" POSTGRES_DB)" \
   --no-owner --no-acl < /dev/null > "$DUMP"
 [ -s "$DUMP" ] || die "empty dump"
 
-U=$(getv "$STG" POSTGRES_USER); D=$(getv "$STG" POSTGRES_DB)
 echo "copy: restoring into staging"
 stg stop api worker beat
 stg up -d postgres redis
 for _ in $(seq 1 30); do stg exec -T postgres pg_isready -U "$U" -q < /dev/null && break; sleep 2; done
-stg exec -T postgres psql -U "$U" -d postgres -q -v ON_ERROR_STOP=1 \
-  -c "DROP DATABASE IF EXISTS \"$D\" WITH (FORCE)" -c "CREATE DATABASE \"$D\"" < /dev/null
+recreate_db
+RAW=1
 stg exec -T postgres psql -U "$U" -d "$D" -q -v ON_ERROR_STOP=1 < "$DUMP" > /dev/null
 stg exec -T postgres psql -U "$U" -d "$D" -q -c "DELETE FROM django_session" < /dev/null
 stg exec -T redis redis-cli FLUSHALL < /dev/null > /dev/null
@@ -73,6 +96,7 @@ stg exec -T redis redis-cli FLUSHALL < /dev/null > /dev/null
 echo "copy: migrating and scrubbing"
 stg run --rm --no-deps -T migrate < /dev/null
 stg run --rm --no-deps -T api python manage.py scrub_staging < /dev/null
+RAW=0
 
 echo "copy: copying company images $SRC_BUCKET -> $DST_BUCKET"
 # Staging's key and bucket travel as environment variables named on the command line without

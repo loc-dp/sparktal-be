@@ -163,7 +163,7 @@ class Placement(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     application = models.OneToOneField(
-        Application, on_delete=models.CASCADE, related_name="placement"
+        Application, on_delete=models.PROTECT, related_name="placement"
     )
     start_date = models.DateField()
     # Copied from the job at hire time, so later edits to the job never move a running clock.

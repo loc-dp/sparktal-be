@@ -78,6 +78,9 @@ class CompanyAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     form = CompanyAdminForm
     inlines = (OfficeInline, MembershipInline)
 
+    def has_delete_permission(self, request: HttpRequest, obj: Company | None = None) -> bool:
+        return False
+
     def save_model(self, request: HttpRequest, obj: Company, form: Any, change: bool) -> None:
         super().save_model(request, obj, form, change)
         # `form` already converted a new upload (see CompanyAdminForm); the file it replaced, or

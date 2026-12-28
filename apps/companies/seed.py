@@ -1,6 +1,7 @@
 from django.utils import timezone
 
 from apps.accounts.models import User, UserKind
+from apps.candidates.models import Application
 from apps.companies.models import (
     Company,
     CompanyMembership,
@@ -13,6 +14,7 @@ from apps.companies.models import (
     Team,
 )
 from apps.core.seed import DEMO_PASSWORD, SeedContext, register_resetter, register_seeder
+from apps.hiring.demo_reset import delete_applications_with_placements
 from apps.jobs.models import Job
 
 ABOUT = (
@@ -157,14 +159,16 @@ def reset_e2e_companies() -> None:
 
     The recruiters resetter (order 30, so before this one) already deleted the
     `@e2e.example.com` users; this also takes anyone else who sat in such a company. Seats go
-    before the company, because each of them PROTECTs its team; jobs go with it too.
+    before the company, because each of them PROTECTs its team, and applications (with their
+    placements) before the jobs, which they PROTECT.
     """
     companies = Company.objects.filter(name__regex=E2E_COMPANY_NAME)
     people = list(
         User.objects.filter(membership__company__in=companies).values_list("pk", flat=True)
     )
     CompanyMembership.objects.filter(company__in=companies).delete()
-    # Every job, soft-deleted ones too; their applications, invites and assignments cascade.
+    delete_applications_with_placements(Application.objects.filter(job__company__in=companies))
+    # Every job, soft-deleted ones too; their invites and assignments cascade.
     Job.objects.filter(company__in=companies).delete()
     companies.delete()
     User.objects.filter(pk__in=people).delete()

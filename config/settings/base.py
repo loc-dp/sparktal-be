@@ -97,7 +97,8 @@ TEMPLATES = [
 DATABASES = {
     "default": {
         **env.db("DATABASE_URL", default="postgres://sparktal:sparktal@localhost:5432/sparktal"),
-        "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60),
+        # Persistent connections must stay off under ASGI.
+        "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=0),
         "CONN_HEALTH_CHECKS": True,
     },
 }
@@ -233,7 +234,7 @@ EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 EMAIL_ALLOWED_RECIPIENTS: list[str] = []
 DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", default="Sparktal <no-reply@sparktal.com>")
 # Sparktal ops: told when a posted job waits for distribution and when a live job is edited.
-SPARKTAL_OPS_EMAIL = env.str("SPARKTAL_OPS_EMAIL", default="long.mai@sparktal.com")
+SPARKTAL_OPS_EMAIL = env.str("SPARKTAL_OPS_EMAIL", default="")
 
 # CV parsing with Claude. Both must be set; otherwise only the regex parser runs.
 ANTHROPIC_API_KEY = env.str("ANTHROPIC_API_KEY", default="")

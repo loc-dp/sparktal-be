@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Model
+from django.db.models import Model, ProtectedError
 from django.db.models.signals import post_delete
 from rest_framework.test import APIClient
 
@@ -44,16 +44,28 @@ def test_deleting_a_candidate_removes_its_cv_blob(
     assert not storage.exists(name)
 
 
-def test_deleting_a_job_removes_the_cv_blobs_of_its_applications(
+def test_a_job_with_applications_keeps_their_cv_blobs(
+    django_capture_on_commit_callbacks: CaptureCommits,
+) -> None:
+    application = ApplicationFactory()
+    storage, name = application.cv_file.storage, application.cv_file.name
+
+    with django_capture_on_commit_callbacks(execute=True), pytest.raises(ProtectedError):
+        application.job.delete()
+
+    assert Application.objects.filter(pk=application.pk).exists()
+    assert storage.exists(name)
+
+
+def test_deleting_an_application_removes_its_cv_blob(
     django_capture_on_commit_callbacks: CaptureCommits,
 ) -> None:
     application = ApplicationFactory()
     storage, name = application.cv_file.storage, application.cv_file.name
 
     with django_capture_on_commit_callbacks(execute=True):
-        application.job.delete()
+        application.delete()
 
-    assert not Application.objects.filter(pk=application.pk).exists()
     assert not storage.exists(name)
 
 

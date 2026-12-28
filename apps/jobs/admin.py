@@ -138,6 +138,9 @@ class JobAdmin(SimpleHistoryAdmin):  # type: ignore[misc]
         )
         return (*readonly, *content)
 
+    def has_delete_permission(self, request: HttpRequest, obj: Job | None = None) -> bool:
+        return False
+
     def save_related(self, request: HttpRequest, form: Any, formsets: Any, change: bool) -> None:
         # The teams and the rows are saved by now, in the view's transaction.
         super().save_related(request, form, formsets, change)

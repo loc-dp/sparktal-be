@@ -244,3 +244,21 @@ def test_reset_removes_companies_made_by_e2e() -> None:
     assert Company.objects.filter(pk=lookalike.pk).exists()
     assert Company.objects.get(name="Vela Pay").memberships.count() == 6
     assert RecruiterProfile.objects.filter(nickname="Bluefin Search").exists()
+
+
+def test_reset_removes_hired_applications_on_leftover_jobs() -> None:
+    """A job protects its applications, and an application its placement: every resetter that
+    drops jobs clears both first."""
+    from apps.hiring.tests.factories import PlacementFactory
+    from apps.jobs.tests.factories import JobFactory
+
+    call_command("seed_demo", "--force")
+    e2e_job = JobFactory(company=Company.objects.create(name="E2E 4242"))
+    leftover_job = JobFactory(company=Company.objects.get(name="Vela Pay"), title="Leftover role")
+    # The factory's recruiters are not demo users: only the job resetters can reach these hires.
+    PlacementFactory(application__job=e2e_job)
+    PlacementFactory(application__job=leftover_job)
+
+    call_command("seed_demo", "--reset", "--force")
+
+    assert not Job.objects.filter(pk__in=[e2e_job.pk, leftover_job.pk]).exists()

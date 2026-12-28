@@ -287,3 +287,20 @@ class RecruiterOverviewSerializer(serializers.Serializer[dict[str, Any]]):
     cv_in_interviews = serializers.IntegerField()
     offer = serializers.IntegerField()
     waiting_jobs = WaitingJobSerializer(many=True)
+
+
+class VaultStagesSerializer(serializers.Serializer[Any]):
+    """One number for each stage of the vault's pipeline."""
+
+    screen = serializers.IntegerField()
+    interview = serializers.IntegerField()
+    offer = serializers.IntegerField()
+
+
+class RecruiterVaultSerializer(serializers.Serializer[Any]):
+    """Potential commission in VND, estimated from each job: nothing here is paid."""
+
+    by_stage = VaultStagesSerializer()
+    cvs = VaultStagesSerializer()
+    pipeline = serializers.IntegerField()
+    onboarded = serializers.IntegerField()

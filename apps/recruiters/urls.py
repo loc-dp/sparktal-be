@@ -7,6 +7,7 @@ from apps.recruiters.api import (
     RecruiterJobsListView,
     RecruiterMeView,
     RecruiterOverviewView,
+    RecruiterVaultView,
 )
 
 urlpatterns = [
@@ -25,5 +26,6 @@ urlpatterns = [
         name="recruiter-company",
     ),
     path("recruiters/me/overview", RecruiterOverviewView.as_view(), name="recruiter-overview"),
+    path("recruiters/me/vault", RecruiterVaultView.as_view(), name="recruiter-vault"),
     path("recruiters/me", RecruiterMeView.as_view(), name="recruiter-me"),
 ]

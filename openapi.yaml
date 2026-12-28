@@ -787,6 +787,12 @@ paths:
         schema:
           type: string
       - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: Part of a name or current title, accents and case ignored.
+      - in: query
         name: skills
         schema:
           type: string
@@ -1127,6 +1133,12 @@ paths:
         it by id.
       parameters:
       - in: query
+        name: applications
+        schema:
+          type: string
+        description: 'Only the threads of these applications: up to 100 ids, separated
+          by commas. An empty value means none of them: no thread, nothing unread.'
+      - in: query
         name: cursor
         schema:
           type: string
@@ -1134,12 +1146,26 @@ paths:
           the answer is one page, `{next, previous, results}`, newest activity first,
           not the bare array.
       - in: query
+        name: job
+        schema:
+          type: string
+          format: uuid
+        description: Only the threads of this job. An empty value means any job.
+      - in: query
         name: page_size
         schema:
           type: integer
         description: Threads per page, 1–100, default 30. With this or `cursor`, the
           answer is one page, `{next, previous, results}`, newest activity first,
           not the bare array.
+      - in: query
+        name: q
+        schema:
+          type: string
+          maxLength: 100
+        description: Only threads whose candidate name or job title contains this,
+          accents and case ignored; for company users and ops, the headhunter's nickname
+          too.
       tags:
       - chat
       security:
@@ -1357,8 +1383,30 @@ paths:
   /api/v1/chat/unread-count:
     get:
       operationId: chat_unread_count_retrieve
-      description: The caller's unread messages, summed over the threads their chat
-        list holds.
+      description: |-
+        The caller's unread messages, summed over the threads their chat list holds, or over
+        those of them the filters leave.
+      parameters:
+      - in: query
+        name: applications
+        schema:
+          type: string
+        description: 'Only the threads of these applications: up to 100 ids, separated
+          by commas. An empty value means none of them: no thread, nothing unread.'
+      - in: query
+        name: job
+        schema:
+          type: string
+          format: uuid
+        description: Only the threads of this job. An empty value means any job.
+      - in: query
+        name: q
+        schema:
+          type: string
+          maxLength: 100
+        description: Only threads whose candidate name or job title contains this,
+          accents and case ignored; for company users and ops, the headhunter's nickname
+          too.
       tags:
       - chat
       security:
@@ -4875,6 +4923,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+  /api/v1/recruiters/me/vault:
+    get:
+      operationId: recruiters_vault_retrieve
+      description: |-
+        What the caller's CVs could earn, over every one of them: a CV is worth its job's
+        commission estimate, or 0 without one, whether or not the job is still open. Onboarded is
+        kept apart from the pipeline; no other stage counts.
+      tags:
+      - recruiters
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecruiterVault'
+          description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
 components:
   schemas:
     ApplicationActionEnum:
@@ -5723,7 +5795,9 @@ components:
       - nickname
     ChatUnreadCount:
       type: object
-      description: Unread messages over every thread the caller's chat list holds.
+      description: |-
+        Unread messages over the threads the caller's chat list holds, or over those of them the
+        filters leave.
       properties:
         unread:
           type: integer
@@ -11072,6 +11146,24 @@ components:
       - stage
       - stage_changed_at
       - submitted_at
+    RecruiterVault:
+      type: object
+      description: 'Potential commission in VND, estimated from each job: nothing
+        here is paid.'
+      properties:
+        by_stage:
+          $ref: '#/components/schemas/VaultStages'
+        cvs:
+          $ref: '#/components/schemas/VaultStages'
+        pipeline:
+          type: integer
+        onboarded:
+          type: integer
+      required:
+      - by_stage
+      - cvs
+      - onboarded
+      - pipeline
     RejectReasonEnum:
       enum:
       - experience
@@ -11606,6 +11698,20 @@ components:
           description: Unread notifications.
       required:
       - count
+    VaultStages:
+      type: object
+      description: One number for each stage of the vault's pipeline.
+      properties:
+        screen:
+          type: integer
+        interview:
+          type: integer
+        offer:
+          type: integer
+      required:
+      - interview
+      - offer
+      - screen
     VerdictEnum:
       enum:
       - strong_yes

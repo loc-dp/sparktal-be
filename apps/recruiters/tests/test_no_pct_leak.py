@@ -35,6 +35,7 @@ RECRUITER_URLS = [
     "/api/v1/recruiters/me/jobs/counts",
     "/api/v1/recruiters/me/jobs/{job}",
     "/api/v1/recruiters/me/overview",
+    "/api/v1/recruiters/me/vault",
     "/api/v1/recruiters/me/submissions",
     "/api/v1/recruiters/me/submissions/{application}",
     "/api/v1/recruiters/me/placements",
@@ -104,8 +105,11 @@ def test_recruiter_payloads_have_no_bounty_field(
     assert response.status_code == 200, url
     body = response.json()
     assert bounty_keys(body) == [], url
-    # The chat channels, the job counts and the submission list carry no commission.
-    if not any(word in url for word in ("chat", "counts")) and not url.endswith("/submissions"):
+    # The chat channels, the job counts, the submission list and the vault (sums) carry no
+    # `commission_estimate`.
+    if not any(word in url for word in ("chat", "counts", "vault")) and not url.endswith(
+        "/submissions"
+    ):
         # The walk saw the commission where the bounty used to be, not an empty page.
         assert commission_keys(body) >= 1, url
 
@@ -162,6 +166,7 @@ def test_openapi_recruiter_components_have_no_bounty() -> None:
         "WaitingJob",
         "RecruiterOverview",
         "RecruiterPlacement",
+        "RecruiterVault",
         "SubmissionDetail",
         "MarketplaceJob",
         "MarketplaceJobListItem",

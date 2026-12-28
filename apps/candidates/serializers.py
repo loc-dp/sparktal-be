@@ -32,6 +32,17 @@ from apps.hiring.duplicates import duplicate_owner
 from apps.recruiters.models import RecruiterProfile
 
 
+class CandidateSearchSerializer(serializers.Serializer[object]):
+    """The talent pool's plain text search, beside the Boolean one (`q`)."""
+
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+        help_text="Part of a name or current title, accents and case ignored.",
+    )
+
+
 class ApplicationCandidateSerializer(serializers.Serializer[object]):
     full_name = serializers.CharField(read_only=True)
     current_title = serializers.CharField(read_only=True)

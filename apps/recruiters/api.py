@@ -13,6 +13,7 @@ from apps.candidates.models import Application, Stage
 from apps.companies.models import Company
 from apps.core.errors import coded
 from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
+from apps.jobs.bounty import commission_estimate
 from apps.jobs.marketplace import annotate_joined_jobs
 from apps.jobs.models import Job, JobStatus
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter, recruiter_profile_of
@@ -24,6 +25,7 @@ from apps.recruiters.serializers import (
     RecruiterJobSerializer,
     RecruiterOverviewSerializer,
     RecruiterProfileSerializer,
+    RecruiterVaultSerializer,
 )
 
 PROFILE_REJECTED = coded("Rejected recruiter profiles cannot be edited.", "profile_rejected")
@@ -192,3 +194,52 @@ class RecruiterOverviewView(APIView):
             "waiting_jobs": waiting[:WAITING_LIMIT],
         }
         return Response(RecruiterOverviewSerializer(payload).data)
+
+
+# The stages the vault shows apart, and every stage it adds money up for.
+VAULT_PIPELINE = (Stage.SCREEN, Stage.INTERVIEW, Stage.OFFER)
+VAULT_STAGES = (*VAULT_PIPELINE, Stage.ONBOARDED)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        operation_id="recruiters_vault_retrieve",
+        tags=["recruiters"],
+        responses=RecruiterVaultSerializer,
+    )
+)
+class RecruiterVaultView(APIView):
+    """What the caller's CVs could earn, over every one of them: a CV is worth its job's
+    commission estimate, or 0 without one, whether or not the job is still open. Onboarded is
+    kept apart from the pipeline; no other stage counts."""
+
+    permission_classes = (IsApprovedRecruiter,)
+
+    def get(self, request: Request) -> Response:
+        groups = list(
+            Application.objects.filter(recruiter=_recruiter(self), stage__in=VAULT_STAGES)
+            .values_list("job_id", "stage")
+            .annotate(total=Count("pk"))
+            .order_by()
+        )
+        # Only what `commission_estimate` reads: a job row holds the whole posting.
+        jobs = Job.objects.only(
+            "bounty_type", "bounty_pct", "bounty_amount", "salary_min", "salary_max"
+        ).in_bulk({job_id for job_id, _, _ in groups})
+        by_stage: dict[str, int] = dict.fromkeys(VAULT_PIPELINE, 0)
+        cvs: dict[str, int] = dict.fromkeys(VAULT_PIPELINE, 0)
+        onboarded = 0
+        for job_id, stage, count in groups:
+            money = int(commission_estimate(jobs[job_id]) or 0) * count
+            if stage == Stage.ONBOARDED:
+                onboarded += money
+            else:
+                by_stage[stage] += money
+                cvs[stage] += count
+        payload = {
+            "by_stage": by_stage,
+            "cvs": cvs,
+            "pipeline": sum(by_stage.values()),
+            "onboarded": onboarded,
+        }
+        return Response(RecruiterVaultSerializer(payload).data)

@@ -38,6 +38,7 @@ from apps.candidates.serializers import (
     ApplicationListSerializer,
     CandidateCvSerializer,
     CandidateMatchSerializer,
+    CandidateSearchSerializer,
     CandidateSerializer,
     CandidateWriteSerializer,
     CvParseCreateSerializer,
@@ -487,6 +488,7 @@ def pool_of(request: Request) -> QuerySet[Candidate]:
         operation_id="candidates_list",
         parameters=[
             OpenApiParameter("q", OpenApiTypes.STR),
+            CandidateSearchSerializer,
             OpenApiParameter("is_expat", OpenApiTypes.BOOL),
             OpenApiParameter("skills", OpenApiTypes.STR),
             OpenApiParameter(
@@ -526,6 +528,10 @@ class CandidateListCreateView(ListCreateAPIView[Candidate]):
             raise ValidationError({"q": error.messages}) from error
         if search is not None:
             queryset = queryset.filter(search_vector=search)
+        plain = CandidateSearchSerializer(data=params)
+        plain.is_valid(raise_exception=True)
+        if term := plain.validated_data.get("search"):
+            queryset = queryset.filter(matches(term, "full_name", "current_title"))
         is_expat = params.get("is_expat")
         if is_expat is not None:
             queryset = queryset.filter(is_expat=is_expat.lower() in ("1", "true", "yes"))

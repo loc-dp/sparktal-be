@@ -1,4 +1,6 @@
+import html
 from typing import Any, ClassVar
+from uuid import UUID
 
 import nh3
 from drf_spectacular.utils import extend_schema_field
@@ -13,6 +15,7 @@ from apps.core.errors import coded
 from apps.jobs.models import JobStatus
 
 MAX_MENTIONS = 50
+MAX_FILTER_APPLICATIONS = 100
 
 EMPTY_MESSAGE = coded("Type a message or attach a file.", "message_empty")
 MESSAGE_TOO_LONG = coded(
@@ -39,7 +42,55 @@ def display_name(user: User | None) -> str:
 
 
 def sanitise_body(value: str) -> str:
-    return nh3.clean(value or "", tags=set(), attributes={}, strip_comments=True).strip()
+    """Plain text: `value` as it was typed, less its markup.
+
+    `nh3` answers with HTML, so `&`, `<` and `>` come out as entities. Escaping every `&` first
+    keeps an entity that was typed as it is, and makes the ones to turn back `nh3`'s own. The
+    result can hold `<`: whoever shows it escapes it for their own format."""
+    html_text = nh3.clean(
+        (value or "").replace("&", "&amp;"), tags=set(), attributes={}, strip_comments=True
+    )
+    return html.unescape(html_text).strip()
+
+
+class ChannelListQuerySerializer(serializers.Serializer[Any]):
+    """What the thread list and the unread count can be narrowed by (`filtered_channels`)."""
+
+    job = serializers.UUIDField(
+        required=False, help_text="Only the threads of this job. An empty value means any job."
+    )
+    q = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+        help_text=(
+            "Only threads whose candidate name or job title contains this, accents and case "
+            "ignored; for company users and ops, the headhunter's nickname too."
+        ),
+    )
+    applications = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Only the threads of these applications: "
+            f"up to {MAX_FILTER_APPLICATIONS} ids, separated by commas. "
+            "An empty value means none of them: no thread, nothing unread."
+        ),
+    )
+
+    def validate_applications(self, value: str) -> list[UUID]:
+        if not value:
+            return []
+        parts = value.split(",")
+        try:
+            if len(parts) <= MAX_FILTER_APPLICATIONS:
+                return [UUID(part) for part in parts]
+        except ValueError:
+            pass
+        raise serializers.ValidationError(
+            f"Send up to {MAX_FILTER_APPLICATIONS} application ids, separated by commas.",
+            code="invalid_request",
+        )
 
 
 class ChannelApplicationSerializer(serializers.Serializer[Any]):
@@ -268,7 +319,8 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
 
 
 class ChatUnreadCountSerializer(serializers.Serializer[Any]):
-    """Unread messages over every thread the caller's chat list holds."""
+    """Unread messages over the threads the caller's chat list holds, or over those of them the
+    filters leave."""
 
     unread = serializers.IntegerField()
 

@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 from django.utils import timezone
+from pytest_django import DjangoAssertNumQueries
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
@@ -101,6 +102,101 @@ def test_broken_boolean_syntax_is_a_400(recruiter_client: APIClient, pool: None)
 
     assert response.status_code == 400
     assert response.json()["q"] == ["Check the Boolean syntax."]
+
+
+@pytest.mark.parametrize("term", ["do hai", "ĐỖ HẢI", "  hai yen  "])
+def test_search_matches_part_of_a_name_without_accents(
+    recruiter_client: APIClient, pool: None, term: str
+) -> None:
+    assert names(recruiter_client.get(CANDIDATES, {"search": term})) == ["Đỗ Hải Yến"]
+
+
+def test_search_matches_part_of_a_title(recruiter_client: APIClient, pool: None) -> None:
+    everyone = names(recruiter_client.get(CANDIDATES))
+
+    found = names(recruiter_client.get(CANDIDATES, {"search": "front"}))
+
+    assert found == [name for name in everyone if name in {"Đỗ Hải Yến", "Lương Bảo Trâm"}]
+
+
+def test_search_stays_inside_the_callers_pool(
+    recruiter_client: APIClient, recruiter_profile: RecruiterProfile
+) -> None:
+    CandidateFactory(owner=recruiter_profile, full_name="Đỗ Hải Yến")
+    CandidateFactory(full_name="Đỗ Hải Nam")  # another headhunter's
+
+    response = recruiter_client.get(CANDIDATES, {"search": "do hai"})
+
+    assert names(response) == ["Đỗ Hải Yến"]
+    assert response.json()["count"] == 1
+
+
+def test_search_keeps_the_order_the_paging_and_the_count(
+    recruiter_client: APIClient, pool: None
+) -> None:
+    first = recruiter_client.get(
+        CANDIDATES, {"search": "developer", "ordering": "-years_experience", "page_size": 1}
+    )
+    second = recruiter_client.get(first.json()["next"])
+
+    assert (names(first), names(second)) == (["Ngô Tuấn Kiệt"], ["Lương Bảo Trâm"])
+    assert first.json()["count"] == 2
+    assert second.json()["next"] is None
+
+
+def test_search_narrows_a_boolean_search(recruiter_client: APIClient, pool: None) -> None:
+    response = recruiter_client.get(CANDIDATES, {"q": "React", "search": "kiet"})
+
+    assert names(response) == ["Ngô Tuấn Kiệt"]
+
+
+def test_a_blank_search_lists_everyone(recruiter_client: APIClient, pool: None) -> None:
+    assert recruiter_client.get(CANDIDATES, {"search": "   "}).json()["count"] == 3
+
+
+def test_a_search_over_100_characters_is_a_400(recruiter_client: APIClient) -> None:
+    assert recruiter_client.get(CANDIDATES, {"search": "a" * 100}).status_code == 200
+
+    response = recruiter_client.get(CANDIDATES, {"search": "a" * 101})
+
+    assert response.status_code == 400
+    [error] = response.json()["fields"]["search"]
+    assert (error["code"], error["params"]) == ("max_length", {"limit": 100})
+
+
+@pytest.mark.parametrize(
+    ("param", "value"),
+    [
+        ("search", "kiet"),
+        ("q", "React AND TypeScript"),
+        ("skills", "Go,React"),
+        ("ordering", "-full_name"),
+        ("search", ""),
+        ("q", ""),
+        ("skills", ""),
+    ],
+)
+def test_a_null_character_is_left_out(
+    recruiter_client: APIClient, pool: None, param: str, value: str
+) -> None:
+    """Postgres refuses it, which would be a 500."""
+    expected = recruiter_client.get(CANDIDATES, {param: value})
+    assert expected.status_code == 200
+
+    response = recruiter_client.get(CANDIDATES, {param: f"{value[:2]}\x00{value[2:]}\x00"})
+
+    assert (response.status_code, response.json()) == (200, expected.json())
+
+
+def test_search_costs_no_extra_query(
+    django_assert_num_queries: DjangoAssertNumQueries,
+    recruiter_client: APIClient,
+    pool: None,
+) -> None:
+    # Session, user, recruiter profile, the count and the page.
+    for params in ({}, {"search": "e"}):
+        with django_assert_num_queries(5):
+            assert recruiter_client.get(CANDIDATES, params).json()["count"] == 3
 
 
 def test_the_expat_filter_narrows_the_list(recruiter_client: APIClient, pool: None) -> None:

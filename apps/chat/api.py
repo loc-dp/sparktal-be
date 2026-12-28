@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, cast
 
@@ -29,6 +30,7 @@ from apps.chat.models import LAST_ACTIVITY, Channel, ChannelRead, Message, Messa
 from apps.chat.pagination import ChannelCursorPagination
 from apps.chat.serializers import (
     LATEST_MESSAGE,
+    ChannelListQuerySerializer,
     ChannelSerializer,
     ChatUnreadCountSerializer,
     MentionableSerializer,
@@ -39,6 +41,7 @@ from apps.chat.serializers import (
     ReadSerializer,
 )
 from apps.core.http import file_response
+from apps.core.search import matches
 from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.discussion import post_system_message
 
@@ -130,6 +133,32 @@ def message_page(request: Request, channel: Channel) -> dict[str, Any]:
     }
 
 
+def list_filters(request: Request) -> Mapping[str, Any]:
+    """The query string's filters for the thread list and the unread count, checked."""
+    query = ChannelListQuerySerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    return cast(Mapping[str, Any], query.validated_data)
+
+
+def filtered_channels(
+    queryset: QuerySet[Channel], user: User, params: Mapping[str, Any]
+) -> QuerySet[Channel]:
+    """`queryset` narrowed by `list_filters`. Pass the caller's own threads: each filter only
+    takes some out, so an id they may not see matches nothing."""
+    if "job" in params:
+        queryset = queryset.filter(job_id=params["job"])
+    if "applications" in params:
+        queryset = queryset.filter(application_id__in=params["applications"])
+    if params.get("q"):
+        # Only what the row shows its reader. Every row of a headhunter carries their own
+        # nickname, so for them it is not searched.
+        fields = ["application__candidate__full_name", "job__title"]
+        if user.kind != UserKind.RECRUITER:
+            fields.append("recruiter__nickname")
+        queryset = queryset.filter(matches(params["q"], *fields))
+    return queryset
+
+
 def channel_rows(
     queryset: QuerySet[Channel], user: User, count_unread: bool = True
 ) -> QuerySet[Channel]:
@@ -171,7 +200,7 @@ def channel_page(request: Request, channels: QuerySet[Channel]) -> Response:
     get=extend_schema(
         tags=["chat"],
         operation_id="chat_channels_list",
-        parameters=CHANNEL_PAGE_PARAMETERS,
+        parameters=[ChannelListQuerySerializer, *CHANNEL_PAGE_PARAMETERS],
         responses=ChannelSerializer(many=True),
     )
 )
@@ -181,7 +210,7 @@ class ChannelListView(APIView):
 
     def get(self, request: Request) -> Response:
         user = cast(User, request.user)
-        channels = channels_listed_for(user)
+        channels = filtered_channels(channels_listed_for(user), user, list_filters(request))
         if "cursor" in request.query_params or "page_size" in request.query_params:
             return channel_page(request, channels)
         queryset = channel_rows(channels, user)
@@ -192,16 +221,18 @@ class ChannelListView(APIView):
     get=extend_schema(
         tags=["chat"],
         operation_id="chat_unread_count_retrieve",
+        parameters=[ChannelListQuerySerializer],
         responses=ChatUnreadCountSerializer,
     )
 )
 class UnreadCountView(APIView):
-    """The caller's unread messages, summed over the threads their chat list holds."""
+    """The caller's unread messages, summed over the threads their chat list holds, or over
+    those of them the filters leave."""
 
     def get(self, request: Request) -> Response:
         user = cast(User, request.user)
-        channels = channels_listed_for(user).values("pk")
-        return Response({"unread": unread_messages(channels, user).count()})
+        channels = filtered_channels(channels_listed_for(user), user, list_filters(request))
+        return Response({"unread": unread_messages(channels.values("pk"), user).count()})
 
 
 @extend_schema_view(

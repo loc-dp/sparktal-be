@@ -68,6 +68,19 @@ def test_new_keys_win_over_fields_with_the_same_name() -> None:
     }
 
 
+@pytest.mark.parametrize("value", ["a\x00", "a\ud800"], ids=["null", "surrogate"])
+def test_drf_character_checks_answer_with_a_registered_code(value: str) -> None:
+    """DRF puts both checks on every `CharField`, with codes of their own."""
+
+    class Term(serializers.Serializer[Any]):
+        q = serializers.CharField()
+
+    response = handle(rejection(Term(data={"q": value})))
+
+    assert response.data["code"] == "invalid"
+    assert [error["code"] for error in response.data["fields"]["q"]] == ["invalid"]
+
+
 def test_non_field_errors_lead_the_summary() -> None:
     response = handle(ValidationError({"name": ["Too plain."], "non_field_errors": ["No."]}))
 

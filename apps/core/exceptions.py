@@ -16,6 +16,12 @@ from rest_framework.views import exception_handler
 from apps.core.errors import ERROR_PARAMS, code_for
 
 NON_FIELD = "non_field_errors"
+# DRF puts these two checks on every `CharField`, under codes of its own that are not in
+# `ERROR_CODES`. To a client both are a value that is not valid.
+DRF_CODES = {
+    "null_characters_not_allowed": "invalid",
+    "surrogate_characters_not_allowed": "invalid",
+}
 # DRF's sentences for the limits of a field. The two lengths also exist for a list, there with
 # "elements", and those must not match: the frontend speaks of characters.
 LIMIT_SENTENCES = {
@@ -56,7 +62,8 @@ def _entry(detail: ErrorDetail) -> dict[str, Any]:
     text = str(detail)
     if text.startswith("CSRF Failed"):
         return {"detail": text, "code": "csrf_failed"}
-    code = code_for(text) or str(detail.code)
+    raised = str(detail.code)
+    code = code_for(text) or DRF_CODES.get(raised, raised)
     params = getattr(detail.code, "params", None) or _limit(code, text)
     return {"detail": text, "code": code, **({"params": params} if params else {})}
 

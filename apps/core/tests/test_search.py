@@ -170,6 +170,10 @@ def found(client: APIClient, url: str, term: str, **params: str) -> list[dict[st
     response = client.get(url, {"search": term, **params})
     assert response.status_code == 200
     rows: list[dict[str, Any]] = response.json()["results"]
+    # Postgres stores no NUL and refuses it in a query: it is as if it had not been typed.
+    with_nul = client.get(url, {"search": f"\x00{term[:2]}\x00{term[2:]}\x00", **params})
+    assert with_nul.status_code == 200
+    assert with_nul.json()["results"] == rows
     return rows
 
 

@@ -11,7 +11,8 @@ from urllib.parse import quote
 from asgiref.sync import sync_to_async
 from django.core.files import File
 from django.core.handlers.asgi import ASGIRequest
-from django.http import FileResponse, HttpRequest, StreamingHttpResponse
+from django.db.models.fields.files import FieldFile
+from django.http import FileResponse, Http404, HttpRequest, StreamingHttpResponse
 from django.http.response import HttpResponseBase
 from rest_framework.request import Request
 
@@ -39,6 +40,16 @@ def content_disposition(filename: str, *, inline: bool = False) -> str:
     fallback = ascii_fallback(safe)
     encoded = quote(safe, safe="")
     return f"{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
+
+
+def open_or_404(stored: FieldFile) -> File[Any]:
+    """Open a stored file for reading; `Http404` when there is none or its blob is gone."""
+    if not stored:
+        raise Http404
+    try:
+        return stored.open("rb")
+    except OSError as error:
+        raise Http404 from error
 
 
 async def _chunks(handle: File[Any]) -> AsyncIterator[bytes]:

@@ -1,9 +1,7 @@
-import uuid
 from typing import Any, cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.files.base import ContentFile
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Count, Q, QuerySet
 from django.http import Http404
 from django.http.response import HttpResponseBase
@@ -30,7 +28,6 @@ from apps.candidates.duplicates import (
     HASH_FIELDS,
     find_duplicate,
     identity_hashes,
-    lock_company_candidate_hashes,
 )
 from apps.candidates.models import Application, Candidate, CvParse, CvParseStatus, Stage
 from apps.candidates.search import parse_boolean
@@ -50,11 +47,12 @@ from apps.candidates.serializers import (
     SubmissionNotesSerializer,
     SubmissionResultSerializer,
 )
+from apps.candidates.submissions import AlreadySubmitted, NoCv, submit_candidate
 from apps.candidates.tasks import parse_cv
 from apps.core.errors import coded
-from apps.core.files import staged_file
-from apps.core.http import file_response
+from apps.core.http import file_response, open_or_404
 from apps.core.pagination import DefaultPagination
+from apps.core.query import choice_param, uuid_param
 from apps.core.search import matches
 from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.duplicates import visible_first_jobs
@@ -67,7 +65,6 @@ from apps.jobs.access import (
     jobs_open_to,
 )
 from apps.jobs.models import Job, JobStatus
-from apps.notifications.emitters import emit_duplicate, emit_new_cv
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 from apps.recruiters.models import RecruiterProfile
 
@@ -167,45 +164,21 @@ class SubmissionCreateView(APIView):
         payload.is_valid(raise_exception=True)
         data = payload.validated_data
         candidate = candidate_or_404(recruiter, data["candidate_id"])
-        if Application.objects.filter(job=job, candidate=candidate).exists():
-            raise SubmissionConflict()
-        upload = data.get("cv_file")
-        if upload is None and not candidate.cv_file:
-            raise ValidationError({"cv_file": [NO_CV]})
-        filename = (upload.name if upload is not None else candidate.cv_filename) or "cv.pdf"
-        content = upload
-        if content is None:
-            with candidate.cv_file.open("rb") as handle:
-                content = ContentFile(handle.read())
-        application = Application(
-            job=job,
-            candidate=candidate,
-            recruiter=recruiter,
-            stage=Stage.NEW,
-            reason_for_leaving=data["reason_for_leaving"],
-            motivation=data["motivation"],
-            other_notes=data["other_notes"],
-            consultant_note=data["consultant_note"],
-            cv_filename=filename,
-        )
         try:
-            with staged_file(application, "cv_file", filename, content) as staged:
-                with transaction.atomic():
-                    transaction.on_commit(staged.keep)
-                    lock_company_candidate_hashes(job.company_id, candidate)
-                    if Application.objects.filter(job=job, candidate=candidate).exists():
-                        raise SubmissionConflict()
-                    match = find_duplicate(job.company, candidate)
-                    application.is_duplicate = match is not None
-                    application.duplicate_of = match
-                    application.cv_file = staged.name
-                    application.save()
-                    emit_new_cv(application)
-                    if application.is_duplicate:
-                        emit_duplicate(application)
-                staged.keep()
-        except IntegrityError as error:
+            application = submit_candidate(
+                job=job,
+                recruiter=recruiter,
+                candidate=candidate,
+                cv_file=data.get("cv_file"),
+                reason_for_leaving=data["reason_for_leaving"],
+                motivation=data["motivation"],
+                other_notes=data["other_notes"],
+                consultant_note=data["consultant_note"],
+            )
+        except AlreadySubmitted as error:
             raise SubmissionConflict() from error
+        except NoCv as error:
+            raise ValidationError({"cv_file": [NO_CV]}) from error
         return Response(
             SubmissionResultSerializer(
                 {
@@ -242,28 +215,12 @@ class RecruiterSubmissionListView(ListAPIView[Application]):
 
     def get_queryset(self) -> QuerySet[Application]:
         queryset = my_submissions(self.request)
-        job_id = self.request.query_params.get("job")
-        if job_id:
-            try:
-                queryset = queryset.filter(job_id=uuid.UUID(job_id))
-            except ValueError as error:
-                raise ValidationError(
-                    {"job": ["Not a valid job id."]}, code="invalid_request"
-                ) from error
-        candidate_id = self.request.query_params.get("candidate")
-        if candidate_id:
-            try:
-                queryset = queryset.filter(candidate_id=uuid.UUID(candidate_id))
-            except ValueError as error:
-                raise ValidationError(
-                    {"candidate": ["Not a valid candidate id."]}, code="invalid_request"
-                ) from error
-        stage = self.request.query_params.get("stage")
-        if stage:
-            if stage not in Stage.values:
-                raise ValidationError(
-                    {"stage": [f"Unknown stage '{stage}'."]}, code="invalid_request"
-                )
+        params = self.request.query_params
+        if job_id := uuid_param(params, "job"):
+            queryset = queryset.filter(job_id=job_id)
+        if candidate_id := uuid_param(params, "candidate"):
+            queryset = queryset.filter(candidate_id=candidate_id)
+        if stage := choice_param(params, "stage", Stage.values):
             queryset = queryset.filter(stage=stage)
         return queryset.order_by("-submitted_at", "-id")
 
@@ -371,12 +328,7 @@ class JobApplicationListView(ListAPIView[Application]):
             "candidate", "recruiter", "duplicate_of__job", "duplicate_of__recruiter"
         )
 
-        stage = self.request.query_params.get("stage")
-        if stage:
-            if stage not in Stage.values:
-                raise ValidationError(
-                    {"stage": [f"Unknown stage '{stage}'."]}, code="invalid_request"
-                )
+        if stage := choice_param(self.request.query_params, "stage", Stage.values):
             queryset = queryset.filter(stage=stage)
 
         search = (self.request.query_params.get("search") or "").strip()
@@ -409,16 +361,9 @@ class ApplicationCvView(APIView):
 
 def cv_response(request: Request, application: Application) -> HttpResponseBase:
     """Stream a submitted CV through the configured Django storage backend."""
-    if not application.cv_file:
-        raise Http404
-    try:
-        handle = application.cv_file.open("rb")
-    except (FileNotFoundError, OSError) as exc:
-        raise Http404 from exc
-
     return file_response(
         request,
-        handle,
+        open_or_404(application.cv_file),
         filename=application.cv_filename or "cv.pdf",
         content_type="application/octet-stream",
     )
@@ -663,15 +608,9 @@ class CandidateCvView(WriteScopedThrottleMixin, APIView):
     )
     def get(self, request: Request, pk: Any) -> HttpResponseBase:
         candidate = get_object_or_404(pool_of(request), pk=pk)
-        if not candidate.cv_file:
-            raise Http404
-        try:
-            handle = candidate.cv_file.open("rb")
-        except (FileNotFoundError, OSError) as exc:
-            raise Http404 from exc
         return file_response(
             request,
-            handle,
+            open_or_404(candidate.cv_file),
             filename=candidate.cv_filename or "cv.pdf",
             content_type="application/octet-stream",
         )

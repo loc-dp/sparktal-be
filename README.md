@@ -48,6 +48,7 @@ Run on the host (fast, no container round-trip) or inside `api`:
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
 uv run mypy .
+uv run lint-imports
 uv run python manage.py spectacular --file openapi.yaml --validate
 ```
 

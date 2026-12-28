@@ -6,7 +6,7 @@ from django.test.utils import CaptureQueriesContext
 from apps.accounts.models import User
 from apps.candidates.tests.factories import ApplicationFactory
 from apps.chat.models import Channel
-from apps.chat.signals import ensure_candidate_channel
+from apps.chat.posting import ensure_candidate_channel
 from apps.chat.tests.factories import GeneralChannelFactory
 
 pytestmark = pytest.mark.django_db

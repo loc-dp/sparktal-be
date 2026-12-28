@@ -14,8 +14,8 @@ from apps.candidates.tests.factories import ApplicationFactory
 from apps.companies.models import Company, Team
 from apps.companies.tests.factories import CompanyFactory, OfficeFactory, TeamFactory
 from apps.core.testing.errors import plain_errors
+from apps.jobs.marketplace_serializers import MarketplaceJobSerializer
 from apps.jobs.models import Job, JobAssignment, JobStatus
-from apps.jobs.serializers import MarketplaceJobSerializer
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.ops.tests.helpers import ITEM_KEYS, queued_job
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus

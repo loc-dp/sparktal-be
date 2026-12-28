@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -5,12 +6,14 @@ import pytest
 from django.utils import timezone
 
 from apps.candidates.models import Stage
+from apps.candidates.stages import check_transition
+from apps.chat import posting
 from apps.chat.models import MessageKind
-from apps.hiring import discussion
 from apps.hiring.models import ApprovalStatus, InterviewFormat
 from apps.hiring.tests.conftest import at_stage
 from apps.hiring.tests.factories import ApprovalRequestFactory, InterviewFactory
 from apps.hiring.workflow import (
+    APPROVED_NEXT,
     StageConflict,
     archive,
     available_actions,
@@ -52,6 +55,28 @@ def book(application: Any, user: Any, **overrides: Any) -> Any:
 )
 def test_actions_follow_the_stage(application: Any, stage: str, expected: list[str]) -> None:
     assert available_actions(at_stage(application, stage)) == expected
+
+
+@pytest.mark.parametrize("stage", Stage.values)
+def test_no_command_reaches_a_move_the_model_refuses(
+    application: Any, company_ta: Any, stage: str
+) -> None:
+    """`InvalidTransition` out of a command would be a 500; a wrong stage must stay a conflict."""
+    commands: dict[str, Callable[[], Any]] = {
+        "move_forward": lambda: move_forward(application),
+        "set_interview": lambda: book(application, company_ta),
+        "offer": lambda: make_offer(application),
+        "hire": lambda: mark_hired(application, timezone.localdate()),
+        "archive": lambda: archive(application, "salary"),
+    }
+    offered = available_actions(at_stage(application, stage))
+    for name, command in commands.items():
+        at_stage(application, stage)
+        if name in offered:
+            command()
+        else:
+            with pytest.raises(StageConflict):
+                command()
 
 
 def test_interview_with_a_round_offers_next_interview(application: Any) -> None:
@@ -215,6 +240,11 @@ def test_approve_moves_one_stage_on(
     assert (approval.status, approval.decision_note) == (ApprovalStatus.APPROVED, "Go")
 
 
+@pytest.mark.parametrize(("source", "target"), APPROVED_NEXT.items())
+def test_an_approval_leads_to_a_move_the_model_allows(source: str, target: str) -> None:
+    check_transition(source, target)
+
+
 def test_decline_keeps_the_stage(application: Any, company_ta: Any, company_admin: Any) -> None:
     approval = request_approval(
         application, requested_by=company_ta, approver=company_admin, note=""
@@ -248,10 +278,10 @@ def test_post_message_broadcasts_after_commit(
     django_capture_on_commit_callbacks: Any,
 ) -> None:
     sent: list[Any] = []
-    monkeypatch.setattr(discussion, "queue_broadcast", sent.append)
+    monkeypatch.setattr(posting, "queue_broadcast", sent.append)
     with django_capture_on_commit_callbacks(execute=True):
-        message = discussion.post_message(
-            application, author=company_ta, body="Can he start in May?"
+        message = posting.post_message(
+            application.channel, author=company_ta, body="Can he start in May?"
         )
     assert sent == [message]
     assert message.application == application

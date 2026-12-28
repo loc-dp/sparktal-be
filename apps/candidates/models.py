@@ -13,6 +13,7 @@ from simple_history.models import HistoricalRecords
 from apps.accounts.models import User
 from apps.candidates.duplicates import identity_hashes, normalise_name
 from apps.candidates.parsing import MAX_YEARS
+from apps.candidates.stages import check_transition
 from apps.companies.models import Location
 from apps.core.search import Fold
 from apps.jobs.models import Job
@@ -195,7 +196,16 @@ class Application(models.Model):
         return f"{self.candidate.full_name} → {self.job.title}"
 
     def move_to(self, stage: str, **fields: Any) -> None:
-        """Change the stage in one save, together with any `fields` that belong to the move."""
+        """Change the stage in one save, together with any `fields` that belong to the move.
+        Raises InvalidTransition, with nothing changed, for a move `TRANSITIONS` does not have."""
+        check_transition(self.stage, stage)
+        self._save_stage(stage, fields)
+
+    def restore_stage(self, stage: str, **fields: Any) -> None:
+        """`move_to` without the transition check: only for an undo, which goes backwards."""
+        self._save_stage(stage, fields)
+
+    def _save_stage(self, stage: str, fields: dict[str, Any]) -> None:
         self.stage = stage
         self.stage_changed_at = timezone.now()
         for name, value in fields.items():
@@ -203,6 +213,7 @@ class Application(models.Model):
         self.save(update_fields=["stage", "stage_changed_at", *fields])
 
     def reject(self, reason: str, code: str | None = None) -> None:
+        check_transition(self.stage, Stage.REJECTED)
         self.stage = Stage.REJECTED
         self.rejected_reason = reason
         self.rejected_reason_code = code

@@ -5,8 +5,8 @@ one headhunter; from then on Sparktal assigns more or removes them, and a live j
 one. The marketplace channel is used only with `settings.MARKETPLACE_ENABLED`. Every function
 here locks the job row first and only then any assignment row, the order `lifecycle.close_job`
 uses too, so two calls on one job wait for each other instead of deadlocking or missing each
-other's rows. Who may call these (Sparktal staff, or a recruiter joining from the
-marketplace) is the caller's check.
+other's rows. Who may call these (Sparktal staff, or a recruiter joining or leaving
+from the marketplace) is the caller's check.
 """
 
 import logging
@@ -18,6 +18,7 @@ from uuid import UUID
 from django.conf import settings
 from django.db import transaction
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
@@ -228,3 +229,18 @@ def join_marketplace_job(
     if locked is None:
         raise Http404
     return join_job(locked, recruiter)
+
+
+@transaction.atomic
+def leave_job(job: Job, recruiter: RecruiterProfile) -> JobAssignment:
+    """The recruiter steps off the job, whatever its state; a 404 when they are not on it."""
+    _locked(job)
+    assignment = get_object_or_404(
+        JobAssignment.objects.select_for_update(),
+        job=job,
+        recruiter=recruiter,
+        left_at__isnull=True,
+    )
+    assignment.left_at = timezone.now()
+    assignment.save(update_fields=["left_at"])
+    return assignment

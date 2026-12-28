@@ -106,7 +106,7 @@ def revert_action(action_id: UUID, user: User) -> Application:
         if not _can_revert(action, application, user):
             raise StageConflict(CANNOT_REVERT)
         application._change_reason = REVERT_REASON  # type: ignore[attr-defined]
-        application.move_to(
+        application.restore_stage(
             action.from_stage,
             rejected_reason=action.from_rejected_reason,
             rejected_reason_code=action.from_rejected_reason_code,

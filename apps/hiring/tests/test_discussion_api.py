@@ -4,9 +4,9 @@ import pytest
 from django.utils import timezone
 
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
+from apps.chat import posting
 from apps.chat.models import Channel, Message
 from apps.chat.tests.factories import MessageFactory
-from apps.hiring import discussion
 from apps.jobs.models import JobAssignment
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
@@ -65,7 +65,7 @@ def test_company_posts_into_the_candidate_thread(
     django_capture_on_commit_callbacks: Any,
 ) -> None:
     sent: list[Any] = []
-    monkeypatch.setattr(discussion, "queue_broadcast", sent.append)
+    monkeypatch.setattr(posting, "queue_broadcast", sent.append)
     with django_capture_on_commit_callbacks(execute=True):
         response = ta_client.post(url(application), {"body": "Can he start in May?"}, format="json")
     assert response.status_code == 201
@@ -174,5 +174,7 @@ def test_a_failed_mention_set_leaves_no_message_behind(
 
     monkeypatch.setattr(Message, "mentions", property(broken))
     with pytest.raises(RuntimeError):
-        discussion.post_message(application, author=company_ta, body="Hi", mentions=[company_ta])
+        posting.post_message(
+            channel_of(application), author=company_ta, body="Hi", mentions=[company_ta]
+        )
     assert not Message.objects.filter(body="Hi").exists()

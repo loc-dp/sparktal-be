@@ -1,66 +1,43 @@
 from dataclasses import asdict
-from datetime import time, timedelta
+from datetime import time
 from decimal import Decimal
 from typing import Any
 
-from django.conf import settings
-from django.core.files.uploadedfile import UploadedFile
-from django.db import models, transaction
-from django.db.models import QuerySet
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from rest_framework import serializers, status
-from rest_framework.exceptions import APIException, PermissionDenied
-from rest_framework.relations import PKOnlyObject
+from rest_framework import serializers
 
 from apps.candidates.models import RejectReason, Stage
 from apps.candidates.stages import STAGE_ORDER
-from apps.companies.access import company_of, lock_company, membership_of
-from apps.companies.models import Company, CompanyRole, Office
+from apps.companies.access import company_of, membership_of
+from apps.companies.models import Office
 from apps.companies.serializers import (
     HomePipelineSerializer,
     HomeStageNotesSerializer,
     JobGuaranteeSerializer,
 )
-from apps.core.documents import validate_document
 from apps.core.errors import coded
-from apps.core.files import staged_file
-from apps.core.llm_retry import CEILING_PER_QUOTA
 from apps.hiring.queues import partner_counts
 from apps.hiring.serializers import QueueRowSerializer
-from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
-from apps.jobs.bounty import CommissionReadFields
-from apps.jobs.comments import COMMENT_MAX_LENGTH, author_name
-from apps.jobs.functions import guess_function
+from apps.jobs.access import JobPermissions, job_permissions
 from apps.jobs.lifecycle import (
     BRIEF_REQUIRED_MESSAGES,
     REQUIRED_MESSAGES,
     missing_fields,
     missing_work_times,
-    post_job,
-    submit_job,
 )
 from apps.jobs.models import (
     PRIVATE_STATUSES,
-    ChangeKind,
-    JdParse,
     Job,
-    JobChangeRequest,
-    JobComment,
     JobFunction,
     JobStatus,
     WorkModel,
     check_working_hours,
     normalise_working_hours,
 )
-from apps.jobs.notifications import notify_ops_job_edited
 from apps.jobs.queries import guarantee_of, stage_count_name
-from apps.jobs.viewers import (
-    creator_membership_id,
-    set_job_audience,
-    team_names,
-    visible_viewer_ids,
-)
+from apps.jobs.saving import JobIntent, create_job, update_job
+from apps.jobs.viewers import creator_membership_id, team_names, visible_viewer_ids
 
 MAX_SKILLS = 20
 TOO_MANY_SKILLS = coded(f"Up to {MAX_SKILLS} skills.", "too_many_skills")
@@ -112,17 +89,6 @@ def clean_lines(value: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _set_changed(job: Job, values: dict[str, Any]) -> list[str]:
-    """Set `values` on `job`; the names of the fields whose value actually changes."""
-    changed: list[str] = []
-    for name, value in values.items():
-        new = value.pk if isinstance(value, models.Model) else value
-        if job.serializable_value(name) != new:
-            setattr(job, name, value)
-            changed.append(name)
-    return changed
-
-
 def _blank_message(field: str) -> dict[str, str]:
     message = REQUIRED_MESSAGES[field]
     return {"blank": message, "required": message, "null": message}
@@ -140,12 +106,6 @@ class JobPermissionsSerializer(serializers.Serializer[Any]):
     delete = serializers.BooleanField()
     propose = serializers.BooleanField()
     review_proposals = serializers.BooleanField()
-
-
-class JobIntent(models.TextChoices):
-    SAVE = "save", "Save"
-    SUBMIT = "submit", "Submit"
-    POST = "post", "Post"
 
 
 class JobTeamRefSerializer(serializers.Serializer[Any]):
@@ -396,72 +356,27 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         return attrs
 
     def create(self, validated_data: dict[str, Any]) -> Job:
-        request = self.context["request"]
-        membership = membership_of(request.user)
+        user = self.context["request"].user
+        membership = membership_of(user)
         assert membership is not None, "CanAddJob already rejected non-members"
-        intent = validated_data.pop("intent", JobIntent.SAVE)
-        team_ids = validated_data.pop("teams", None)
-        viewer_ids = validated_data.pop("viewers", None)
-        if membership.role == CompanyRole.ADMIN and team_ids is None:
-            team_ids = []  # an admin's job is in the teams they pick: none picked is none
-        validated_data.setdefault(
-            "function", guess_function(validated_data["title"], validated_data.get("skills", []))
-        )
-        with transaction.atomic():
-            lock_company(membership.company_id)
-            job = Job.objects.create(
-                company_id=membership.company_id,
-                created_by=request.user,
-                status=JobStatus.DRAFT,
-                **validated_data,
-            )
-            set_job_audience(
-                job, actor=request.user, team_ids=team_ids, viewer_ids=viewer_ids, created=True
-            )
-            return self._apply_intent(job, intent)
+        return create_job(membership=membership, actor=user, data=validated_data)
 
     def update(self, instance: Job, validated_data: dict[str, Any]) -> Job:
-        actor = self.context["request"].user
-        with transaction.atomic():
-            lock_company(instance.company_id)
-            # `instance` was read without a lock: a delete, close or post may have landed since.
-            job = Job.objects.select_for_update().filter(pk=instance.pk).first()
-            if job is None or not job_permissions(actor, job).edit:
-                raise PermissionDenied(NOT_YOURS)
-            if job.updated_at != instance.updated_at:
-                # The payload was checked against the job as it was; check it as it is now.
-                fresh = type(self)(
-                    job, data=self.initial_data, partial=self.partial, context=self.context
-                )
-                fresh.is_valid(raise_exception=True)
-                validated_data = dict(fresh.validated_data)
-            intent = validated_data.pop("intent", JobIntent.SAVE)
-            team_ids = validated_data.pop("teams", None)
-            viewer_ids = validated_data.pop("viewers", None)
-            # A function the company picked stays when the title changes; a guessed one follows.
-            guessed = job.function == guess_function(job.title, job.skills)
-            changed = _set_changed(job, validated_data)
-            retitled = "title" in validated_data or "skills" in validated_data
-            if "function" not in validated_data and retitled and guessed:
-                changed += _set_changed(job, {"function": guess_function(job.title, job.skills)})
-            job.save(update_fields=[*changed, "updated_at"])
-            # Proposals of whoever this leaves unable to see the job are withdrawn there.
-            set_job_audience(
-                job, actor=actor, team_ids=team_ids, viewer_ids=viewer_ids, created=False
+        def revalidate(job: Job) -> dict[str, Any]:
+            fresh = type(self)(
+                job, data=self.initial_data, partial=self.partial, context=self.context
             )
-            if changed and job.status == JobStatus.ACTIVE:
-                # Spec §5: a live edit takes effect at once, and Sparktal hears what changed.
-                edited = list(changed)
-                transaction.on_commit(lambda: notify_ops_job_edited(job, edited), robust=True)
-            return self._apply_intent(job, intent)
+            fresh.is_valid(raise_exception=True)
+            return dict(fresh.validated_data)
 
-    def _apply_intent(self, job: Job, intent: str) -> Job:
-        actor = self.context["request"].user
-        if intent == JobIntent.SUBMIT:
-            return submit_job(job, actor=actor)
-        if intent == JobIntent.POST:
-            return post_job(job, actor=actor)
-        return job
+        return update_job(
+            instance.pk,
+            company_id=instance.company_id,
+            actor=self.context["request"].user,
+            data=validated_data,
+            seen_updated_at=instance.updated_at,
+            revalidate=revalidate,
+        )
 
 
 # Only describes, for the schema, the `company` dict of a shared job.
@@ -643,288 +558,3 @@ class JobOverviewSerializer(serializers.Serializer[dict[str, object]]):
     stage_counts = HomePipelineSerializer()
     stage_notes = HomeStageNotesSerializer()
     needs_you = QueueRowSerializer(many=True)
-
-
-# Only describes, for the schema, the `company` dict of a marketplace job.
-class MarketplaceCompanySerializer(serializers.Serializer[Any]):
-    id = serializers.UUIDField()
-    name = serializers.CharField()
-    industry = serializers.CharField()  # the display label, blank while none is picked
-
-
-class MarketplaceJobListItemSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
-    company = serializers.SerializerMethodField()
-    location_label = serializers.CharField(read_only=True)
-    joined = serializers.BooleanField(read_only=True)
-    submitted_count = serializers.IntegerField(read_only=True)
-    recruiters_working = serializers.IntegerField(read_only=True)
-
-    class Meta:
-        model = Job
-        fields = (
-            "id",
-            "title",
-            "function",
-            "company",
-            "work_model",
-            "location_label",
-            "salary_min",
-            "salary_max",
-            "pay_basis",
-            "commission_estimate",
-            "commission_is_exact",
-            "skills",
-            "why_we_need_you",
-            "published_at",
-            "created_at",
-            "joined",
-            "submitted_count",
-            "recruiters_working",
-        )
-
-    @extend_schema_field(MarketplaceCompanySerializer)
-    def get_company(self, job: Job) -> dict[str, str]:
-        return {
-            "id": str(job.company_id),
-            "name": job.company.name,
-            "industry": job.company.get_industry_display(),
-        }
-
-
-class MarketplaceJobSerializer(MarketplaceJobListItemSerializer):
-    class Meta:
-        model = Job
-        fields = (
-            *MarketplaceJobListItemSerializer.Meta.fields,
-            "roles",
-            "qualifications",
-            "nice_to_have",
-            "benefits",
-            *BRIEF_FIELDS,
-            "note_for_recruiters",
-            "guarantee_days",
-        )
-        read_only_fields = ("guarantee_days",)
-
-
-class JoinResultSerializer(serializers.Serializer[dict[str, Any]]):
-    assignment_id = serializers.UUIDField()
-    joined = serializers.BooleanField()
-
-
-class LeaveResultSerializer(serializers.Serializer[dict[str, Any]]):
-    assignment_id = serializers.UUIDField()
-    joined = serializers.BooleanField()
-    left_at = serializers.DateTimeField()
-
-
-JD_TYPE_MESSAGE = coded(
-    "Only PDF, DOCX or DOC files can be uploaded as a job description.", "jd_file_type"
-)
-JD_SIZE_MESSAGE = coded("Job description files must be 10 MB or smaller.", "jd_file_size")
-
-
-# The purge keeps parses one day, the same window the quota looks back over.
-JD_PARSE_WINDOW = timedelta(hours=24)
-
-
-class JdParseQuotaExceeded(APIException):
-    status_code = status.HTTP_429_TOO_MANY_REQUESTS
-    default_detail = coded(
-        "Your company has hit today's job description reading limit. "
-        "Fill the form in yourself, or try again later.",
-        "jd_parse_quota",
-    )
-    default_code = "jd_parse_quota"
-
-
-def _jd_parses_in_window(company: Company) -> QuerySet[JdParse]:
-    """Parses anyone at the company started."""
-    return JdParse.objects.filter(company=company, created_at__gte=timezone.now() - JD_PARSE_WINDOW)
-
-
-def jd_parses_started(company: Company) -> int:
-    """Parses charged to the company's quota: all in the window but the free failures."""
-    return _jd_parses_in_window(company).filter(infra_failure=False).count()
-
-
-def jd_quota_reached(company: Company) -> bool:
-    limit: int = settings.JD_PARSE_DAILY_LIMIT
-    return (
-        jd_parses_started(company) >= limit
-        or _jd_parses_in_window(company).count() >= limit * CEILING_PER_QUOTA
-    )
-
-
-class JdParseSerializer(serializers.ModelSerializer[JdParse]):
-    class Meta:
-        model = JdParse
-        fields = ("id", "status", "fields", "error", "filename", "created_at", "finished_at")
-        read_only_fields = fields
-
-
-class JdParseCreateSerializer(serializers.Serializer[JdParse]):
-    file = serializers.FileField(write_only=True)
-
-    def validate_file(self, upload: "UploadedFile[Any]") -> "UploadedFile[Any]":
-        # DRF reports Django's ValidationError on the field, code and all.
-        validate_document(upload, JD_TYPE_MESSAGE, JD_SIZE_MESSAGE)
-        return upload
-
-    def create(self, validated_data: dict[str, Any]) -> JdParse:
-        upload = validated_data["file"]
-        company = self.context["company"]
-        # Only saves a useless upload; the same check under the lock decides.
-        if jd_quota_reached(company):
-            raise JdParseQuotaExceeded
-        filename = upload.name or "jd.pdf"
-        attempt = JdParse(company=company, uploaded_by=self.context["user"], filename=filename)
-        with staged_file(attempt, "file", filename, upload) as staged:
-            with transaction.atomic():
-                transaction.on_commit(staged.keep)
-                # Lock the company so two uploads at once cannot both slip under the limit.
-                lock_company(company.pk)
-                if jd_quota_reached(company):
-                    raise JdParseQuotaExceeded
-                attempt.file = staged.name
-                attempt.save(force_insert=True)
-            staged.keep()
-        return attempt
-
-
-class JdParseAvailabilitySerializer(serializers.Serializer[dict[str, bool]]):
-    enabled = serializers.BooleanField()
-
-
-class ChangeRequestPersonSerializer(serializers.Serializer[Any]):
-    id = serializers.UUIDField()
-    full_name = serializers.CharField()
-
-
-class ChangeRequestJobSerializer(serializers.Serializer[Any]):
-    id = serializers.UUIDField()
-    title = serializers.CharField()
-
-
-class ChangeRequestSerializer(serializers.ModelSerializer[JobChangeRequest]):
-    """A proposal, with the job's current values beside the proposed ones."""
-
-    job = ChangeRequestJobSerializer(read_only=True)
-    changes = serializers.DictField(read_only=True)
-    current = serializers.SerializerMethodField()
-    requested_by = ChangeRequestPersonSerializer(read_only=True)
-    reviewed_by = ChangeRequestPersonSerializer(read_only=True, allow_null=True)
-
-    class Meta:
-        model = JobChangeRequest
-        fields = (
-            "id",
-            "job",
-            "kind",
-            "changes",
-            "current",
-            "status",
-            "review_note",
-            "requested_by",
-            "reviewed_by",
-            "created_at",
-            "reviewed_at",
-        )
-        read_only_fields = fields
-
-    @extend_schema_field(serializers.DictField())
-    def get_current(self, change: JobChangeRequest) -> dict[str, Any]:
-        # `many=True` reuses one child for every row, so this is built once per list.
-        if "_job_fields" not in self.__dict__:
-            self.__dict__["_job_fields"] = JobSerializer().fields
-        fields = self.__dict__["_job_fields"]
-        current: dict[str, Any] = {}
-        for key in change.changes:
-            if key not in fields:
-                continue
-            attribute = fields[key].get_attribute(change.job)
-            # DRF's own rule: a missing value is null, not whatever `to_representation` makes.
-            empty = attribute is None or (
-                isinstance(attribute, PKOnlyObject) and attribute.pk is None
-            )
-            current[key] = None if empty else fields[key].to_representation(attribute)
-        return current
-
-
-class ChangeRequestCreateSerializer(serializers.Serializer[Any]):
-    kind = serializers.ChoiceField(choices=ChangeKind.choices)
-    changes = serializers.DictField(required=False)
-
-
-class ChangeRequestDecisionSerializer(serializers.Serializer[Any]):
-    # Required by `reject_change`, which answers with the sentence the form shows.
-    note = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class JobCommentCreateSerializer(serializers.Serializer[Any]):
-    body = serializers.CharField(max_length=COMMENT_MAX_LENGTH)  # trimmed; blank is refused
-    # DRF's own `Field.parent` is the same name; the API field is `parent` all the same.
-    parent = serializers.UUIDField(required=False, allow_null=True, default=None)  # type: ignore[assignment]
-
-
-class JobCommentSerializer(serializers.ModelSerializer[JobComment]):
-    """One comment as its viewer may see it; `replies` is always a list.
-
-    There is no author id of any kind: a headhunter must not be able to tell two other
-    headhunters apart, or find who one of them is. `author_name` is the viewer's view of the
-    author (spec §5.3): a headhunter's nickname only to the company side and to the headhunter
-    themselves; on the company side the name, else the email for a colleague and the company's
-    name for a headhunter; `null` once the account is gone.
-
-    The context carries `viewer`, `company_name` and `may_delete` (the viewer may take their own
-    comments down on this job right now), so no row costs a query.
-    """
-
-    author_kind = serializers.SerializerMethodField()
-    author_name = serializers.SerializerMethodField()
-    mine = serializers.SerializerMethodField()
-    can_delete = serializers.SerializerMethodField()
-    replies = serializers.SerializerMethodField()
-
-    class Meta:
-        model = JobComment
-        fields: tuple[str, ...] = (
-            "id",
-            "body",
-            "created_at",
-            "author_kind",
-            "author_name",
-            "mine",
-            "can_delete",
-            "replies",
-        )
-        read_only_fields = fields
-
-    @extend_schema_field(serializers.ChoiceField(choices=("company", "recruiter")))
-    def get_author_kind(self, obj: JobComment) -> str:
-        return "recruiter" if obj.from_recruiter else "company"
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_author_name(self, obj: JobComment) -> str | None:
-        return author_name(obj, self.context["viewer"], str(self.context["company_name"]))
-
-    def get_mine(self, obj: JobComment) -> bool:
-        return obj.author_id is not None and obj.author_id == self.context["viewer"].pk
-
-    def get_can_delete(self, obj: JobComment) -> bool:
-        return bool(self.context["may_delete"]) and self.get_mine(obj)
-
-    @extend_schema_field({"type": "array", "items": {"$ref": "#/components/schemas/JobComment"}})
-    def get_replies(self, obj: JobComment) -> list[Any]:
-        """The replies still shown, on a top-level comment; a reply has none (an empty list,
-        and its `replies` relation is never touched)."""
-        if obj.parent_id is not None:
-            return []
-        replies = getattr(obj, "visible_replies", [])
-        return list(JobCommentSerializer(replies, many=True, context=self.context).data)
-
-
-class JobCommentThreadSerializer(serializers.Serializer[Any]):
-    can_write = serializers.BooleanField(read_only=True)
-    can_hide = serializers.BooleanField(read_only=True)
-    comments = JobCommentSerializer(many=True, read_only=True)

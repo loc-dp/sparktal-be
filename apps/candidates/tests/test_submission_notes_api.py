@@ -125,7 +125,7 @@ def test_notes_locked_after_reject(recruiter_client: APIClient, sent: Applicatio
 
 
 def test_notes_locked_after_onboarded(recruiter_client: APIClient, sent: Application) -> None:
-    sent.move_to(Stage.ONBOARDED)
+    sent.restore_stage(Stage.ONBOARDED)
 
     response = recruiter_client.patch(url(sent), {"consultant_note": "Late"}, format="json")
 

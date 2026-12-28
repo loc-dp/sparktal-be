@@ -1,11 +1,10 @@
 from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.db.models import Count, Exists, F, Func, Max, OuterRef, Q, QuerySet, TextField, Value
-from django.db.models.functions import Coalesce, Concat
+from django.db.models import Count, Exists, Func, OuterRef, Q, QuerySet, TextField, Value
+from django.db.models.functions import Concat
 from django_filters import rest_framework as filters
 
-from apps.candidates.models import Stage
 from apps.companies.models import Location
 from apps.core.search import matches
 from apps.jobs.access import live_jobs
@@ -47,44 +46,6 @@ def annotate_marketplace(
         recruiters_working=Count(
             "assignments", filter=Q(assignments__left_at__isnull=True), distinct=True
         ),
-    )
-
-
-def annotate_joined_jobs(
-    queryset: QuerySet[Job], recruiter: "RecruiterProfile | None"
-) -> QuerySet[Job]:
-    mine = Q(applications__recruiter=recruiter)
-    held = JobAssignment.objects.filter(
-        job=OuterRef("pk"), recruiter=recruiter, left_at__isnull=True
-    )
-    return (
-        queryset.annotate(
-            assigned=Exists(held),
-            submitted_count=Count("applications", filter=mine, distinct=True),
-            # Still in play: neither rejected nor hired.
-            active_count=Count(
-                "applications",
-                filter=mine & ~Q(applications__stage__in=(Stage.REJECTED, Stage.ONBOARDED)),
-                distinct=True,
-            ),
-            hired_count=Count(
-                "applications", filter=mine & Q(applications__stage=Stage.ONBOARDED), distinct=True
-            ),
-            joined_at=Max(
-                "assignments__joined_at",
-                filter=Q(assignments__recruiter=recruiter, assignments__left_at__isnull=True),
-            ),
-            last_stage_change=Max("applications__stage_changed_at", filter=mine),
-            # Both joins above fan the rows out, so count assignments by their own id.
-            other_recruiters_count=Count(
-                "assignments",
-                filter=Q(assignments__left_at__isnull=True) & ~Q(assignments__recruiter=recruiter),
-                distinct=True,
-            ),
-        )
-        .annotate(last_activity_at=Coalesce("last_stage_change", "joined_at"))
-        # Jobs they still hold first, then the removed ones they keep for their CVs.
-        .order_by("-assigned", F("last_activity_at").desc(nulls_last=True), "-joined_at")
     )
 
 

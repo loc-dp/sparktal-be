@@ -298,7 +298,7 @@ def test_seed_jobs_carry_the_date_the_company_posted_them() -> None:
 
 
 def test_seed_comments() -> None:
-    from apps.jobs.comments import unanswered_counts
+    from apps.jobs.comments import unanswered_comments
     from apps.jobs.models import JobComment
 
     call_command("seed_demo", "--force")
@@ -323,9 +323,10 @@ def test_seed_comments() -> None:
     assert company_top.count() == 1
     assert company_top[0].replies.filter(from_recruiter=True).count() == 1
     # Unanswered headhunter comments: one per job, so the company sees 1 on each.
-    counts = unanswered_counts(Job.objects.filter(company__name="Vela Pay"))
-    assert set(counts.values()) == {1}
-    assert Job.objects.get(title="Senior Backend Engineer").pk in counts
+    waiting = unanswered_comments(Job.objects.filter(company__name="Vela Pay"))
+    jobs_waiting = [comment.job_id for comment in waiting]
+    assert len(jobs_waiting) == len(set(jobs_waiting))
+    assert Job.objects.get(title="Senior Backend Engineer").pk in jobs_waiting
     # The flag matches the author's side; replies are one level deep and stay on their job.
     for comment in comments:
         assert comment.author is not None

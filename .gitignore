@@ -8,7 +8,7 @@ staticfiles/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.coverage
+.coverage*
 htmlcov/
 # Parse eval data (real documents and what was read from them) stays outside the repository.
 evals/data/

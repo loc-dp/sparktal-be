@@ -174,7 +174,7 @@ def test_two_uploads_for_the_last_jd_slot_keep_the_file_of_the_one_that_won(
     settings.ANTHROPIC_API_KEY = "test-key"
     settings.JD_PARSE_MODEL = "claude-sonnet-5-5"
     settings.JD_PARSE_DAILY_LIMIT = 1
-    monkeypatch.setattr("apps.jobs.api.parse_jd", Mock())
+    monkeypatch.setattr("apps.jobs.jd_api.parse_jd", Mock())
     bucket = use_bucket(monkeypatch, JdParse, "file")
     client = client_for(company_ta)
     pdf = make_pdf("Senior Accountant")

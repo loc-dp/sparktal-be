@@ -7,8 +7,8 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.chat.models import Channel
 from apps.core.testing.errors import plain_errors
+from apps.jobs.marketplace_serializers import MarketplaceCompanySerializer
 from apps.jobs.models import BountyType, JobAssignment, JobStatus
-from apps.jobs.serializers import MarketplaceCompanySerializer
 from apps.jobs.tests.factories import JobFactory
 from apps.recruiters.models import RecruiterProfile
 

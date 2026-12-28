@@ -20,6 +20,7 @@ from apps.jobs.distribution import (
     assign_recruiters,
     distribute_job,
     join_job,
+    leave_job,
     set_bounty,
     set_marketplace,
     unassign_recruiter,
@@ -516,6 +517,37 @@ def test_join_job_puts_the_recruiter_on_without_a_channel(
     assert not Channel.objects.filter(job=job).exists()
 
 
+def test_leave_job_sets_left_at_and_a_second_leave_is_404(
+    live_job: Job, two_approved: list[RecruiterProfile]
+) -> None:
+    # The only one on a live job: the last-recruiter rule is for Sparktal's removals, not for this.
+    leaving, other = two_approved
+    [held] = _assign(live_job, leaving)
+
+    left = leave_job(live_job, leaving)
+
+    assert left == held
+    held.refresh_from_db()
+    assert held.left_at is not None
+    assert held.left_at == left.left_at
+    for recruiter in (leaving, other):  # gone already, never on it
+        with pytest.raises(Http404):
+            leave_job(live_job, recruiter)
+    held.refresh_from_db()
+    assert held.left_at == left.left_at
+
+
+@pytest.mark.django_db(transaction=True)
+def test_leave_job_opens_its_own_transaction(live_job: Job, approved: RecruiterProfile) -> None:
+    """Called with no transaction around it: its row locks would be refused without one."""
+    [held] = _assign(live_job, approved)
+
+    leave_job(live_job, approved)
+
+    held.refresh_from_db()
+    assert held.left_at is not None
+
+
 def _first_statement(action: Callable[[], Any]) -> str:
     """The first SQL `action` runs, past the savepoint `transaction.atomic` opens."""
     with CaptureQueriesContext(connection) as queries:
@@ -524,7 +556,9 @@ def _first_statement(action: Callable[[], Any]) -> str:
     return statements[0]
 
 
-@pytest.mark.parametrize("action", ["join", "assign", "unassign", "set_bounty", "set_marketplace"])
+@pytest.mark.parametrize(
+    "action", ["join", "leave", "assign", "unassign", "set_bounty", "set_marketplace"]
+)
 def test_every_change_locks_the_job_first(
     action: str, staff: User, recruiter_profile: RecruiterProfile
 ) -> None:
@@ -538,6 +572,7 @@ def test_every_change_locks_the_job_first(
     other = _recruiter("bluefin@example.com")
     run: dict[str, Callable[[], Any]] = {
         "join": lambda: join_job(job, other),
+        "leave": lambda: leave_job(job, recruiter_profile),
         "assign": lambda: assign_recruiters(job, actor=staff, recruiters=[other]),
         "unassign": lambda: unassign_recruiter(job, recruiter_id=recruiter_profile.pk),
         "set_bounty": lambda: set_bounty(job, bounty_type=BountyType.PCT, bounty_pct=20),

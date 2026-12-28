@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from django.core.files.base import ContentFile
+from django.db.models.fields.files import FieldFile
 from docx import Document
 
 from apps.core.documents import DOC_MAGIC
@@ -79,4 +80,16 @@ def test_outsiders_get_404(client_for: Any, application: Any, other_company_admi
 def test_missing_file_is_404(ta_client: Any, application: Any) -> None:
     application.cv_file.storage.delete(application.cv_file.name)
     assert inline(ta_client, application).status_code == 404
+    assert text(ta_client, application).status_code == 404
+
+
+def test_a_file_that_cannot_be_read_for_its_text_is_404(
+    ta_client: Any, application: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On S3 the first seek is what downloads the object, so it can fail after the open succeeded.
+    def full_disk(*args: Any) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(FieldFile, "seek", full_disk, raising=False)
+
     assert text(ta_client, application).status_code == 404

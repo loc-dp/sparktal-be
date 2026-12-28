@@ -146,7 +146,7 @@ def test_a_copy_of_the_pool_cv_is_stored_before_any_lock(
 @pytest.mark.parametrize(
     ("name", "counter", "code"),
     [
-        ("jd_parse", "apps.jobs.serializers.jd_parses_started", "jd_parse_quota"),
+        ("jd_parse", "apps.jobs.jd_serializers.jd_parses_started", "jd_parse_quota"),
         ("cv_parse", "apps.candidates.serializers.parses_started", "cv_parse_quota"),
     ],
 )
@@ -216,7 +216,7 @@ def test_a_rival_submission_during_the_upload_is_409_and_leaves_no_file(
     def rival_wins(*args: Any) -> None:
         ApplicationFactory(job=joined_job, candidate=candidate)
 
-    monkeypatch.setattr(f"apps.candidates.api.{hook}", rival_wins)
+    monkeypatch.setattr(f"apps.candidates.submissions.{hook}", rival_wins)
 
     with watch_uploads(monkeypatch) as seen:
         response = submission.post()

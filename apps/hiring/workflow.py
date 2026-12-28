@@ -16,9 +16,9 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
+from apps.chat.posting import post_system_message
 from apps.core.errors import coded
 from apps.hiring.actions import Snapshot, record_action, snapshot
-from apps.hiring.discussion import post_system_message
 from apps.hiring.models import (
     ApprovalRequest,
     ApprovalStatus,

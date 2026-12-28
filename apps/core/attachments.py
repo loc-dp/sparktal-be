@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from django.core.exceptions import ValidationError
+from django.core.files.base import File
 from django.core.files.uploadedfile import UploadedFile
 from PIL import Image, UnidentifiedImageError
 
@@ -23,6 +24,32 @@ IMAGE_FORMATS = {".png": {"PNG"}, ".jpg": {"JPEG"}, ".jpeg": {"JPEG"}}
 # Match company logo/banner guards so chat attachments cannot smuggle decompression bombs.
 MAX_SOURCE_PIXELS = 25_000_000
 MAX_SOURCE_SIDE = 12_000
+# A DOCX is a ZIP: a few KB of deflated zeros can claim gigabytes, so both are capped before
+# anything is decompressed. A real CV or JD has tens of entries and a few MB of XML.
+MAX_DOCX_ENTRIES = 2000
+MAX_DOCX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+
+
+def check_docx_archive(
+    upload: File[Any], message: str = "This file does not look like a real DOCX."
+) -> None:
+    """Refuse a DOCX that is not a ZIP, has too many entries or would inflate too far.
+
+    Only the central directory is read; nothing is decompressed. The pointer is rewound.
+    """
+    mismatch = ValidationError(message, code=with_params("file_content_mismatch", type="DOCX"))
+    upload.seek(0)
+    try:
+        with zipfile.ZipFile(upload) as archive:
+            entries = archive.infolist()
+    except zipfile.BadZipFile as error:
+        raise mismatch from error
+    finally:
+        upload.seek(0)
+    if len(entries) > MAX_DOCX_ENTRIES:
+        raise mismatch
+    if sum(entry.file_size for entry in entries) > MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise mismatch
 
 
 def _mismatch(extension: str) -> ValidationError:
@@ -40,9 +67,6 @@ def _check_pdf(upload: UploadedFile[Any]) -> None:
 
 
 def _check_docx(upload: UploadedFile[Any]) -> None:
-    # Imported here: apps.core.documents imports this module.
-    from apps.core.documents import check_docx_archive
-
     check_docx_archive(upload, "This file does not look like a real DOCX.")
     try:
         with zipfile.ZipFile(upload) as archive:

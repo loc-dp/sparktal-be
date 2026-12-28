@@ -104,6 +104,16 @@ def test_a_candidate_without_a_cv_is_404(
     assert recruiter_client.get(f"{CANDIDATES}/{candidate.pk}/cv").status_code == 404
 
 
+def test_a_candidate_whose_blob_is_gone_is_404(
+    recruiter_client: APIClient, recruiter_profile: RecruiterProfile
+) -> None:
+    candidate = CandidateFactory(owner=recruiter_profile)
+    candidate.cv_file.save("cv.pdf", cv(), save=True)
+    candidate.cv_file.storage.delete(candidate.cv_file.name)
+
+    assert recruiter_client.get(f"{CANDIDATES}/{candidate.pk}/cv").status_code == 404
+
+
 def test_another_recruiters_cv_is_404(recruiter_client: APIClient) -> None:
     someone_elses = CandidateFactory()
     someone_elses.cv_file.save("cv.pdf", cv(), save=True)

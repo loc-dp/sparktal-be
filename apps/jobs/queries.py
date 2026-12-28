@@ -1,13 +1,14 @@
-"""Derived numbers for the My jobs table, computed in SQL."""
+"""Derived numbers for the My jobs tables, the company's and the headhunter's, in SQL."""
 
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import (
     Case,
     Count,
     DateField,
     DurationField,
+    Exists,
     ExpressionWrapper,
     F,
     IntegerField,
@@ -27,7 +28,10 @@ from apps.candidates.stages import stage_rank_case, waiting_new
 from apps.hiring.models import Placement
 from apps.hiring.placements import PlacementStatus, days_left, filter_by_status
 from apps.jobs.comments import all_unanswered_comments
-from apps.jobs.models import Job, JobStatus
+from apps.jobs.models import Job, JobAssignment, JobStatus
+
+if TYPE_CHECKING:
+    from apps.recruiters.models import RecruiterProfile
 
 
 def _days(expression: Any) -> Any:
@@ -126,3 +130,41 @@ def guarantee_of(job: Job, today: date) -> dict[str, Any] | None:
         "days_left": days_left(ends_on, today),
         "ends_on": ends_on,
     }
+
+
+def annotate_joined_jobs(
+    queryset: QuerySet[Job], recruiter: "RecruiterProfile | None"
+) -> QuerySet[Job]:
+    mine = Q(applications__recruiter=recruiter)
+    held = JobAssignment.objects.filter(
+        job=OuterRef("pk"), recruiter=recruiter, left_at__isnull=True
+    )
+    return (
+        queryset.annotate(
+            assigned=Exists(held),
+            submitted_count=Count("applications", filter=mine, distinct=True),
+            # Still in play: neither rejected nor hired.
+            active_count=Count(
+                "applications",
+                filter=mine & ~Q(applications__stage__in=(Stage.REJECTED, Stage.ONBOARDED)),
+                distinct=True,
+            ),
+            hired_count=Count(
+                "applications", filter=mine & Q(applications__stage=Stage.ONBOARDED), distinct=True
+            ),
+            joined_at=Max(
+                "assignments__joined_at",
+                filter=Q(assignments__recruiter=recruiter, assignments__left_at__isnull=True),
+            ),
+            last_stage_change=Max("applications__stage_changed_at", filter=mine),
+            # Both joins above fan the rows out, so count assignments by their own id.
+            other_recruiters_count=Count(
+                "assignments",
+                filter=Q(assignments__left_at__isnull=True) & ~Q(assignments__recruiter=recruiter),
+                distinct=True,
+            ),
+        )
+        .annotate(last_activity_at=Coalesce("last_stage_change", "joined_at"))
+        # Jobs they still hold first, then the removed ones they keep for their CVs.
+        .order_by("-assigned", F("last_activity_at").desc(nulls_last=True), "-joined_at")
+    )

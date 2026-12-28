@@ -17,16 +17,18 @@ from pypdf import PdfReader, PdfWriter
 
 from apps.candidates import llm_parsing
 from apps.core import documents
+from apps.core.attachments import (
+    MAX_DOCX_ENTRIES,
+    MAX_DOCX_UNCOMPRESSED_BYTES,
+    check_docx_archive,
+)
 from apps.core.documents import (
     DATA_ONLY_GUARD,
     MAX_DOCUMENT_BYTES,
-    MAX_DOCX_ENTRIES,
-    MAX_DOCX_UNCOMPRESSED_BYTES,
     MAX_PDF_PAGES,
     MAX_SOURCE_CHARS,
     ClaudeRead,
     LlmOutcome,
-    check_docx_archive,
     extract_text,
     first_pages,
     is_scanned,

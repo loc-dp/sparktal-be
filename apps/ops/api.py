@@ -36,7 +36,7 @@ from apps.companies.serializers import (
     TeamWriteSerializer,
 )
 from apps.core.pagination import DefaultPagination
-from apps.hiring.api import Conflict
+from apps.hiring.errors import Conflict
 from apps.hiring.models import Placement
 from apps.hiring.placements import PlacementConflict, mark_paid
 from apps.jobs.distribution import (

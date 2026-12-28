@@ -17,8 +17,8 @@ from apps.companies.models import Company
 from apps.core.testing.claude import FakeClaude, api_error, reply
 from apps.core.testing.pdf import make_pdf
 from apps.jobs import jd_parsing
+from apps.jobs.jd_serializers import jd_parses_started
 from apps.jobs.models import JdParse, JdParseStatus
-from apps.jobs.serializers import jd_parses_started
 from apps.jobs.tasks import parse_jd, reap_stuck_jd_parses
 from apps.jobs.tests.factories import JdParseFactory
 from apps.jobs.tests.test_jd_parsing import parsed

@@ -23,7 +23,7 @@ from apps.jobs.comments import (
     can_write_comments,
     delete_comment,
     hide_comment,
-    unanswered_counts,
+    unanswered_comments,
     visible_comments,
 )
 from apps.jobs.models import Job, JobComment, JobStatus
@@ -343,38 +343,38 @@ def test_deleting_twice_keeps_the_first_delete(world: World) -> None:
 # --- what counts
 
 
-def test_unanswered_counts(world: World) -> None:
+def test_unanswered_comments(world: World) -> None:
     team = world.team
     jobs = Job.objects.filter(pk__in=[world.job.pk, team.job_b.pk])
-    assert unanswered_counts(jobs) == {}
+    assert set(unanswered_comments(jobs)) == set()
 
     waiting = add_comment(world.job, world.assigned, "No reply yet")
-    assert unanswered_counts(jobs) == {world.job.pk: 1}
+    assert set(unanswered_comments(jobs)) == {waiting}
 
     add_comment(world.job, world.other_assigned, "Same question here", parent=waiting)
-    assert unanswered_counts(jobs) == {world.job.pk: 1}
+    assert set(unanswered_comments(jobs)) == {waiting}
 
     answered = add_comment(world.job, world.other_assigned, "Answered")
     add_comment(world.job, team.hm_a, "Here is the answer", parent=answered)
-    assert unanswered_counts(jobs) == {world.job.pk: 1}
+    assert set(unanswered_comments(jobs)) == {waiting}
 
     hidden = add_comment(world.job, world.assigned, "Hidden")
     hide_comment(hidden, team.admin)
     deleted = add_comment(world.job, world.assigned, "Deleted")
     delete_comment(deleted, world.assigned)
     add_comment(world.job, team.admin, "A note from the company")
-    assert unanswered_counts(jobs) == {world.job.pk: 1}
+    assert set(unanswered_comments(jobs)) == {waiting}
 
     # An answer that was removed no longer answers.
     removed = add_comment(world.job, world.assigned, "Answer removed")
     answer = add_comment(world.job, team.hm_a, "Wrong answer", parent=removed)
     delete_comment(answer, team.hm_a)
-    assert unanswered_counts(jobs) == {world.job.pk: 2}
+    assert set(unanswered_comments(jobs)) == {waiting, removed}
 
     # Another job's comments count for that job only.
-    JobCommentFactory(job=team.job_b)
-    assert unanswered_counts(jobs) == {world.job.pk: 2, team.job_b.pk: 1}
-    assert unanswered_counts(Job.objects.filter(pk=team.job_b.pk)) == {team.job_b.pk: 1}
+    elsewhere = JobCommentFactory(job=team.job_b)
+    assert set(unanswered_comments(jobs)) == {waiting, removed, elsewhere}
+    assert set(unanswered_comments(Job.objects.filter(pk=team.job_b.pk))) == {elsewhere}
 
 
 def test_from_recruiter_follows_the_author(world: World) -> None:

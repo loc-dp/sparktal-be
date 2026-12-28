@@ -1,18 +1,7 @@
 from django.urls import path
 
 from apps.jobs.api import (
-    ChangeRequestApproveView,
-    ChangeRequestRejectView,
-    ChangeRequestWithdrawView,
-    CompanyChangeRequestListView,
-    JdParseAvailabilityView,
-    JdParseCreateView,
-    JdParseDetailView,
-    JobChangeRequestListCreateView,
     JobCloseView,
-    JobCommentDetailView,
-    JobCommentHideView,
-    JobCommentListCreateView,
     JobCountsView,
     JobDetailView,
     JobListCreateView,
@@ -21,11 +10,22 @@ from apps.jobs.api import (
     JobReopenView,
     JobSubmitView,
     JobWithdrawView,
+    PublicJobView,
+)
+from apps.jobs.change_api import (
+    ChangeRequestApproveView,
+    ChangeRequestRejectView,
+    ChangeRequestWithdrawView,
+    CompanyChangeRequestListView,
+    JobChangeRequestListCreateView,
+)
+from apps.jobs.comment_api import JobCommentDetailView, JobCommentHideView, JobCommentListCreateView
+from apps.jobs.jd_api import JdParseAvailabilityView, JdParseCreateView, JdParseDetailView
+from apps.jobs.marketplace_api import (
     MarketplaceJobDetailView,
     MarketplaceJobListView,
     MarketplaceJoinView,
     MarketplaceLeaveView,
-    PublicJobView,
 )
 
 urlpatterns = [

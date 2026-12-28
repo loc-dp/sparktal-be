@@ -165,3 +165,10 @@ def test_a_spend_alert_limit_that_is_no_number_stops_the_start(value: str) -> No
 
     assert result.returncode != 0
     assert "ImproperlyConfigured: LLM_DAILY_SPEND_ALERT_USD must be a number" in result.stderr
+
+
+def test_an_unknown_log_format_is_refused() -> None:
+    result = load_settings("config.settings.base", {"LOG_FORMAT": "xml"})
+
+    assert result.returncode != 0
+    assert "LOG_FORMAT must be text or json" in result.stderr

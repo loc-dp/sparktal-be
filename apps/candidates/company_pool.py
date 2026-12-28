@@ -15,7 +15,7 @@ from django.db.models import F, Max, Q, QuerySet
 from django.db.models.functions import Coalesce
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -25,6 +25,7 @@ from apps.candidates.models import Application, Stage
 from apps.candidates.serializers import CompanyPoolEntrySerializer
 from apps.companies.access import NO_COMPANY, membership_of
 from apps.core.pagination import DefaultPagination
+from apps.core.query import choice_param, uuid_param
 from apps.core.search import matches
 from apps.jobs.access import jobs_visible_to
 
@@ -51,18 +52,10 @@ def visible_applications(user: User) -> QuerySet[Application]:
 
 
 def matching(applications: QuerySet[Application], params: Any) -> QuerySet[Application]:
-    stage = params.get("stage")
-    if stage:
-        if stage not in Stage.values:
-            raise ValidationError({"stage": [f"Unknown stage '{stage}'."]}, code="invalid_request")
+    if stage := choice_param(params, "stage", Stage.values):
         applications = applications.filter(stage=stage)
-
-    job = params.get("job")
-    if job:
-        try:
-            applications = applications.filter(job_id=uuid.UUID(job))
-        except ValueError as exc:
-            raise ValidationError({"job": ["Not a valid job id."]}, code="invalid_request") from exc
+    if job_id := uuid_param(params, "job"):
+        applications = applications.filter(job_id=job_id)
 
     search = (params.get("search") or "").strip()
     if search:

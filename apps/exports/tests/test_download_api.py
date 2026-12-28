@@ -7,6 +7,10 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from django.core.files.storage import FileSystemStorage
+from django.db import DatabaseError
+from django.db.models import QuerySet
+from django.db.models.fields.files import FieldFile
 from django.utils import timezone
 from storages.backends.s3 import S3Storage
 
@@ -222,6 +226,59 @@ def test_an_export_whose_blob_is_gone_is_410_and_nothing_is_signed(
     sign.assert_not_called()
     finished_export.refresh_from_db()
     assert finished_export.downloaded_at is None
+
+
+def test_a_blob_that_goes_before_it_is_opened_is_410_and_no_download_is_recorded(
+    client_for: Any, company_ta: User, finished_export: CvExport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = finished_export.file.storage
+    storage.delete(finished_export.file.name)
+    monkeypatch.setattr(FileSystemStorage, "exists", lambda self, name: True)
+
+    response = client_for(company_ta).get(f"/api/v1/cv-exports/{finished_export.pk}/download")
+
+    assert response.status_code == 410
+    assert response.json()["code"] == "export_expired"
+    finished_export.refresh_from_db()
+    assert finished_export.downloaded_at is None
+
+
+def test_a_link_that_cannot_be_signed_records_no_download(
+    client_for: Any, company_ta: User, finished_export: CvExport, sign: Mock
+) -> None:
+    sign.side_effect = RuntimeError("no credentials to sign with")
+
+    with pytest.raises(RuntimeError, match="no credentials"):
+        client_for(company_ta).get(f"/api/v1/cv-exports/{finished_export.pk}/download")
+
+    finished_export.refresh_from_db()
+    assert finished_export.downloaded_at is None
+    assert finished_export.downloaded_by is None
+
+
+def test_the_zip_is_closed_when_the_download_cannot_be_recorded(
+    client_for: Any, company_ta: User, finished_export: CvExport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[FieldFile] = []
+    real_open, real_update = FieldFile.open, QuerySet.update
+
+    def open_and_keep(self: FieldFile, mode: str = "rb") -> Any:
+        opened.append(real_open(self, mode))
+        return opened[-1]
+
+    def lose_the_database(self: Any, **values: Any) -> int:
+        if self.model is CvExport:
+            raise DatabaseError("connection lost")
+        return real_update(self, **values)
+
+    monkeypatch.setattr(FieldFile, "open", open_and_keep)
+    monkeypatch.setattr(QuerySet, "update", lose_the_database)
+
+    with pytest.raises(DatabaseError):
+        client_for(company_ta).get(f"/api/v1/cv-exports/{finished_export.pk}/download")
+
+    [handle] = opened
+    assert handle.closed
 
 
 def test_no_access_is_404_and_nothing_is_signed(

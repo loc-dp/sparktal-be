@@ -86,7 +86,7 @@ def test_history_lists_each_stage_once(application: Any) -> None:
 def test_history_keeps_a_revert_as_its_own_entry(application: Any) -> None:
     application.move_to(Stage.SCREEN)
     application._change_reason = "revert"
-    application.move_to(Stage.NEW)
+    application.restore_stage(Stage.NEW)
     # Even a revert that lands on the stage before it is never folded into that entry.
     application._change_reason = "revert"
     application.save()

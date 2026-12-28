@@ -7,10 +7,11 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User, UserKind
-from apps.chat.attachments import validate_attachment
 from apps.chat.mentions import resolve_mentions
 from apps.chat.models import BODY_MAX_LENGTH, Channel, Message, MessageKind
+from apps.chat.posting import post_message
 from apps.companies.models import CompanyRole
+from apps.core.attachments import validate_attachment
 from apps.core.errors import coded
 from apps.jobs.models import JobStatus
 
@@ -228,21 +229,13 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
         return attrs
 
     def create(self, validated_data: dict[str, Any]) -> Message:
-        upload = validated_data.get("attachment")
-        mentions = validated_data.pop("mentions", [])
-        validated_data.pop("client_id", None)
-        message = Message.objects.create(
-            channel=self.context["channel"],
-            application=self.context["channel"].application,
+        client_id = validated_data.pop("client_id", "").strip() or None
+        return post_message(
+            self.context["channel"],
             author=self.context["request"].user,
-            kind=MessageKind.USER,
-            attachment_name=getattr(upload, "name", "") or "",
-            attachment_size=getattr(upload, "size", 0) or 0,
+            client_id=client_id,
             **validated_data,
         )
-        if mentions:
-            message.mentions.set(mentions)
-        return message
 
 
 class ChannelSerializer(serializers.ModelSerializer[Channel]):

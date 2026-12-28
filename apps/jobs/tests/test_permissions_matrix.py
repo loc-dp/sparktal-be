@@ -11,7 +11,6 @@ from apps.candidates.tests.factories import ApplicationFactory
 from apps.jobs.access import (
     JobPermissions,
     can_change_job,
-    can_create_jobs,
     can_view_job,
     has_live_applications,
     job_permissions,
@@ -128,11 +127,10 @@ def test_unsent_drafts_are_private_to_their_creator(team_world: TeamWorld) -> No
 
 
 def test_only_admins_and_talent_acquisition_create_jobs(team_world: TeamWorld) -> None:
-    assert can_create_jobs(team_world.admin)
-    assert can_create_jobs(team_world.ta_publish)
-    assert can_create_jobs(team_world.ta_draft)
-    assert not can_create_jobs(team_world.hm_a)
-    assert not can_create_jobs(None)
+    assert team_world.admin.has_perm("jobs.add_job")
+    assert team_world.ta_publish.has_perm("jobs.add_job")
+    assert team_world.ta_draft.has_perm("jobs.add_job")
+    assert not team_world.hm_a.has_perm("jobs.add_job")
 
 
 def test_the_author_keeps_their_rights_off_the_viewer_list(team_world: TeamWorld) -> None:

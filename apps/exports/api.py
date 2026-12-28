@@ -118,16 +118,24 @@ class CvExportDownloadView(APIView):
             head["Content-Disposition"] = content_disposition(filename)
             return head
 
-        CvExport.objects.filter(pk=export.pk).update(
-            downloaded_at=timezone.now(), downloaded_by=cast(User, request.user)
-        )
+        response: HttpResponseBase
         url = presigned_download_url(export, filename)
         if url is not None:
-            redirect = HttpResponseRedirect(url)
-            redirect["Cache-Control"] = "no-store"
-            return redirect
+            response = HttpResponseRedirect(url)
+            response["Cache-Control"] = "no-store"
+        else:
+            try:
+                handle = export.file.open("rb")
+            except (FileNotFoundError, OSError) as exc:
+                raise ExportGone from exc
+            response = file_response(
+                request, handle, filename=filename, content_type="application/zip"
+            )
         try:
-            handle = export.file.open("rb")
-        except (FileNotFoundError, OSError) as exc:
-            raise ExportGone from exc
-        return file_response(request, handle, filename=filename, content_type="application/zip")
+            CvExport.objects.filter(pk=export.pk).update(
+                downloaded_at=timezone.now(), downloaded_by=cast(User, request.user)
+            )
+        except Exception:
+            export.file.close()  # the response that would have closed it is never sent
+            raise
+        return response

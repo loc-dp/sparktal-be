@@ -55,6 +55,7 @@ dev = [
     "celery-types~=0.26.0",
     "django-debug-toolbar~=8.0",
     "pre-commit~=4.6",
+    "import-linter~=2.18",
 ]
 
 [tool.uv]
@@ -135,3 +136,97 @@ django_settings_module = "config.settings.test"
 DJANGO_SETTINGS_MODULE = "config.settings.test"
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "-n", "auto"]
+
+# `uv run pytest --cov` measures and holds the floor; not in addopts, so single files run quietly.
+[tool.coverage.run]
+source = ["apps"]
+branch = true
+omit = ["*/tests/*", "*/migrations/*", "*/testing/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 96 # one under the total measured when the floor was set (97.51)
+
+# Each app may import the ones below it in `layers`, never one above. `uv run lint-imports` checks
+# it, and fails too on an `ignored_imports` line that no longer matches an import.
+[tool.importlinter]
+root_package = "apps"
+exclude_type_checking_imports = true
+
+[[tool.importlinter.contracts]]
+name = "App layers"
+type = "layers"
+containers = ["apps"]
+exhaustive = true # an app missing from `layers` fails the check
+layers = [
+    "ops",
+    "exports",
+    "hiring",
+    "notifications",
+    "chat",
+    "jobs",
+    "candidates",
+    "recruiters",
+    "companies",
+    "accounts",
+    "core",
+]
+ignored_imports = [
+    "apps.*.tests.** -> apps.**",
+    "apps.core.staging_scrub -> apps.**", # an ops tool that touches every table
+    # The backlog: imports that go up a layer. It may shrink; a new line needs a reason.
+    "apps.accounts.admin -> apps.companies.members",
+    "apps.accounts.management.commands.create_company -> apps.companies.models",
+    "apps.accounts.management.commands.create_company -> apps.companies.provisioning",
+    "apps.accounts.serializers -> apps.companies.serializers",
+    "apps.companies.api -> apps.jobs.access",
+    "apps.companies.api -> apps.jobs.models",
+    "apps.companies.home -> apps.candidates.models",
+    "apps.companies.home -> apps.candidates.stages",
+    "apps.companies.home -> apps.hiring.queues",
+    "apps.companies.home -> apps.jobs.access",
+    "apps.companies.home -> apps.jobs.models",
+    "apps.companies.home -> apps.jobs.proposals",
+    "apps.companies.home -> apps.jobs.queries",
+    "apps.companies.members -> apps.chat.events",
+    "apps.companies.members -> apps.jobs.models",
+    "apps.companies.members -> apps.jobs.viewers",
+    "apps.companies.seed -> apps.candidates.models",
+    "apps.companies.seed -> apps.hiring.demo_reset",
+    "apps.companies.seed -> apps.jobs.models",
+    "apps.companies.serializers -> apps.candidates.models",
+    "apps.companies.serializers -> apps.jobs.models",
+    "apps.companies.teams -> apps.jobs.models",
+    "apps.recruiters.admin -> apps.chat.events",
+    "apps.recruiters.api -> apps.candidates.models",
+    "apps.recruiters.api -> apps.jobs.access",
+    "apps.recruiters.api -> apps.jobs.bounty",
+    "apps.recruiters.api -> apps.jobs.models",
+    "apps.recruiters.api -> apps.jobs.queries",
+    "apps.recruiters.review -> apps.chat.events",
+    "apps.recruiters.serializers -> apps.jobs.bounty",
+    "apps.recruiters.serializers -> apps.jobs.models",
+    "apps.recruiters.serializers -> apps.jobs.serializers",
+    "apps.candidates.api -> apps.hiring.duplicates",
+    "apps.candidates.api -> apps.hiring.serializers",
+    "apps.candidates.api -> apps.jobs.access",
+    "apps.candidates.api -> apps.jobs.models",
+    "apps.candidates.company_pool -> apps.jobs.access",
+    "apps.candidates.models -> apps.jobs.models",
+    "apps.candidates.seed -> apps.hiring.demo_reset",
+    "apps.candidates.seed -> apps.jobs.models",
+    "apps.candidates.serializers -> apps.hiring.duplicates",
+    "apps.candidates.submissions -> apps.jobs.models",
+    "apps.candidates.submissions -> apps.notifications.emitters",
+    "apps.jobs.api -> apps.hiring.queues",
+    "apps.jobs.comments -> apps.notifications.emitters",
+    "apps.jobs.queries -> apps.hiring.models",
+    "apps.jobs.queries -> apps.hiring.placements",
+    "apps.jobs.seed -> apps.hiring.demo_reset",
+    "apps.jobs.serializers -> apps.hiring.queues",
+    "apps.jobs.serializers -> apps.hiring.serializers",
+    "apps.chat.mentions -> apps.notifications.emitters",
+    "apps.notifications.tasks -> apps.hiring.models",
+    "apps.notifications.tasks -> apps.hiring.placements",
+]

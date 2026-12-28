@@ -10,10 +10,10 @@ from django.utils import timezone
 from apps.accounts.tests.factories import UserFactory
 from apps.candidates.models import Application
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
+from apps.chat import posting
 from apps.chat.models import Channel, Message, MessageKind
-from apps.chat.signals import ensure_candidate_channel
+from apps.chat.posting import ensure_candidate_channel, post_message, post_system_message
 from apps.companies.models import Company
-from apps.hiring import discussion
 from apps.jobs.distribution import assign_recruiters, join_job
 from apps.jobs.models import JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
@@ -101,7 +101,7 @@ def test_stage_change_message_lands_in_the_candidate_thread(
     job = JobFactory(company=company)
     JobAssignmentFactory(job=job, recruiter=recruiter_profile)
     application = ApplicationFactory(job=job, recruiter=recruiter_profile)
-    message = discussion.post_system_message(application, "Moved to Screen")
+    message = post_system_message(application, "Moved to Screen")
     assert message.channel == application.channel
     assert message.application == application
     assert message.kind == MessageKind.SYSTEM
@@ -167,14 +167,14 @@ def _race(first: Callable[[], Any], second: Callable[[], Any]) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_ensure_candidate_channel_is_race_safe(monkeypatch: pytest.MonkeyPatch) -> None:
     """A stage change posts a system message while a user sends the first message."""
-    monkeypatch.setattr(discussion, "queue_broadcast", lambda message: None)
+    monkeypatch.setattr(posting, "queue_broadcast", lambda message: None)
     application: Application = ApplicationFactory()
     Channel.objects.filter(application=application).delete()  # as if no thread existed yet
     author = RecruiterProfileFactory().user
 
     _race(
-        lambda: discussion.post_system_message(application, "Moved to Screen"),
-        lambda: discussion.post_message(application, author=author, body="Hi"),
+        lambda: post_system_message(application, "Moved to Screen"),
+        lambda: post_message(ensure_candidate_channel(application)[0], author=author, body="Hi"),
     )
 
     thread = Channel.objects.get(application=application)

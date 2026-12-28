@@ -9,10 +9,8 @@ replies' rows as they are: `visible_comments` only walks visible parents, so the
 of view with it.
 """
 
-from uuid import UUID
-
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Prefetch, Q, QuerySet
+from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
@@ -195,9 +193,3 @@ def unanswered_comments(jobs: QuerySet[Job]) -> QuerySet[JobComment]:
     """The headhunters' top-level comments on `jobs` still shown that nobody on the company
     side has answered with a reply still shown."""
     return all_unanswered_comments().filter(job__in=jobs)
-
-
-def unanswered_counts(jobs: QuerySet[Job]) -> dict[UUID, int]:
-    """Per job, how many `unanswered_comments` it has; only jobs with any are keys."""
-    rows = unanswered_comments(jobs).order_by().values("job_id").annotate(total=Count("pk"))
-    return {row["job_id"]: row["total"] for row in rows}

@@ -6,25 +6,25 @@ from apps.hiring.api import (
     ApprovalRequestCreateView,
     ApproversView,
     ArchiveView,
-    CompanyPlacementListView,
-    CompanyQueueView,
-    CvInlineView,
-    CvTextView,
-    DiscussionView,
     DuplicateReviewView,
-    FeedbackListView,
     HireView,
     InterviewCreateView,
-    InterviewFeedbackView,
-    JobPipelineView,
     MoveForwardView,
-    NoteDetailView,
-    NotesView,
     OfferView,
+    RevertView,
+)
+from apps.hiring.cv_api import CvInlineView, CvTextView
+from apps.hiring.discussion_api import DiscussionView
+from apps.hiring.notes_api import FeedbackListView, InterviewFeedbackView, NoteDetailView, NotesView
+from apps.hiring.placement_api import (
+    CompanyPlacementListView,
     PlacementDetailView,
     PlacementReportView,
     RecruiterPlacementListView,
-    RevertView,
+)
+from apps.hiring.queue_api import (
+    CompanyQueueView,
+    JobPipelineView,
     ReviewQueueCountView,
     ReviewQueueView,
     WaitingApprovalsView,

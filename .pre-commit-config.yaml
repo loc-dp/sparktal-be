@@ -13,3 +13,9 @@ repos:
         language: system
         pass_filenames: false
         types: [python]
+      - id: lint-imports
+        name: import layers
+        entry: uv run lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]

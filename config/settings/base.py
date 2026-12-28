@@ -72,6 +72,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.core.request_id.RequestContextMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
@@ -238,6 +239,8 @@ CELERY_TASK_ROUTES = {
         ("chat.broadcast_message", "io"),
     )
 }
+# A worker keeps the handler of LOGGING below, so its lines carry the request id too.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 # A busy process reserves no second task that an idle one could run.
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # Requests publish tasks, so a broker that is gone or stalled must fail fast instead of holding
@@ -479,16 +482,31 @@ SPECTACULAR_SETTINGS = {
     "REDOC_DIST": "SIDECAR",
 }
 
+# "text", or "json" for one object a line.
+LOG_FORMAT = env.str("LOG_FORMAT", default="").strip() or "text"
+if LOG_FORMAT not in ("text", "json"):
+    raise ImproperlyConfigured("LOG_FORMAT must be text or json")
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "filters": {
+        "context": {"()": "apps.core.logs.ContextFilter"},
+    },
     "formatters": {
-        "standard": {
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        "text": {
+            "format": (
+                "%(asctime)s %(levelname)s %(name)s [%(request_id)s %(user_id)s] %(message)s"
+            ),
         },
+        "json": {"()": "apps.core.logs.JsonFormatter"},
     },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "standard"},
+        "console": {
+            "class": "logging.StreamHandler",
+            "filters": ["context"],
+            "formatter": LOG_FORMAT,
+        },
     },
     "root": {"handlers": ["console"], "level": "INFO"},
 }

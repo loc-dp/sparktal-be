@@ -115,14 +115,6 @@ def members_who_can_view(job: Job) -> list[User]:
     )
 
 
-def can_create_jobs(user: User | None) -> bool:
-    membership = membership_of(user)
-    return membership is not None and membership.role in (
-        CompanyRole.ADMIN,
-        CompanyRole.TALENT_ACQUISITION,
-    )
-
-
 @dataclass(frozen=True)
 class JobPermissions:
     edit: bool

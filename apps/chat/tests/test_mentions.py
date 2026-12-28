@@ -192,7 +192,7 @@ def test_system_lines_notify_nobody(
     thread: Channel,
     django_capture_on_commit_callbacks: Any,
 ) -> None:
-    from apps.hiring.discussion import post_system_message
+    from apps.chat.posting import post_system_message
 
     with django_capture_on_commit_callbacks(execute=True):
         post_system_message(thread.application, "Interview booked")
@@ -243,12 +243,12 @@ def test_a_socket_outage_still_saves_and_notifies(
 ) -> None:
     """The broadcast runs after commit; a dead channel layer must not 500 the saved message nor
     skip the notification callbacks queued after it."""
-    from apps.chat import api as chat_api
+    from apps.chat import posting
 
     def down(message: Message) -> None:
         raise ConnectionError("channel layer down")
 
-    monkeypatch.setattr(chat_api, "queue_broadcast", down)
+    monkeypatch.setattr(posting, "queue_broadcast", down)
     with django_capture_on_commit_callbacks(execute=True):
         response = post(client_for(recruiter_user), thread, "Still here")
     assert response.status_code == 201
@@ -262,13 +262,12 @@ def test_a_socket_outage_in_the_candidate_thread_still_notifies(
     django_capture_on_commit_callbacks: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from apps.hiring import discussion
+    from apps.chat import posting
 
     def down(message: Message) -> None:
         raise ConnectionError("channel layer down")
 
-    monkeypatch.setattr(discussion, "queue_broadcast", down)
-    application = cast(Application, thread.application)
+    monkeypatch.setattr(posting, "queue_broadcast", down)
     with django_capture_on_commit_callbacks(execute=True):
-        discussion.post_message(application, author=recruiter_user, body="Ping")
+        posting.post_message(thread, author=recruiter_user, body="Ping")
     assert kinds(company_ta) == ["new_message"]

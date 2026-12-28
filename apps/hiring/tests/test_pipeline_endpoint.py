@@ -241,7 +241,7 @@ def test_pipeline_is_for_company_users(
 def test_pipeline_is_capped_at_1000(
     client_for: ClientFor, company_admin: User, job: Job, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("apps.hiring.api.PIPELINE_CAP", 5)
+    monkeypatch.setattr("apps.hiring.pipeline.PIPELINE_CAP", 5)
     ApplicationFactory.create_batch(8, job=job, stage=Stage.NEW)
 
     body = pipeline(client_for(company_admin), job)

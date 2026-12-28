@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from apps.candidates.models import Application
 from apps.chat.models import Channel, Message, MessageKind
-from apps.chat.signals import ensure_candidate_channel
+from apps.chat.posting import ensure_candidate_channel
 from apps.core.seed import (
     DEMO_EMAILS,
     SeedContext,

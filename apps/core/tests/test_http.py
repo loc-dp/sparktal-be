@@ -1,4 +1,10 @@
-from apps.core.http import content_disposition
+import pytest
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.http import Http404
+
+from apps.candidates.models import Candidate
+from apps.core.http import content_disposition, open_or_404
 
 
 def test_ascii_names_keep_a_plain_filename() -> None:
@@ -23,3 +29,16 @@ def test_quotes_and_paths_cannot_escape_the_header() -> None:
 
 def test_inline_disposition() -> None:
     assert content_disposition("cv.pdf", inline=True).startswith("inline;")
+
+
+def test_a_stored_file_opens() -> None:
+    name = default_storage.save("open-or-404/cv.pdf", ContentFile(b"%PDF-1.4"))
+
+    with open_or_404(Candidate(cv_file=name).cv_file) as handle:
+        assert handle.read() == b"%PDF-1.4"
+
+
+@pytest.mark.parametrize("name", ["", "open-or-404/gone.pdf"], ids=["no file", "blob gone"])
+def test_a_missing_stored_file_is_404(name: str) -> None:
+    with pytest.raises(Http404):
+        open_or_404(Candidate(cv_file=name).cv_file)

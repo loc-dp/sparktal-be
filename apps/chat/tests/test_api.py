@@ -215,6 +215,22 @@ def test_attachment_download_is_authorized_and_streamed(
     assert client_for(other_company_admin).get(url).status_code == 404
 
 
+def test_an_attachment_whose_blob_is_gone_is_404(
+    client_for, company_ta: User, company: Company
+) -> None:
+    message = MessageFactory(
+        channel=ChannelFactory(job=JobFactory(company=company, created_by=company_ta)),
+        body="",
+        attachment=pdf_upload(),
+        attachment_name="CV.pdf",
+        attachment_size=120,
+    )
+    url = f"/api/v1/chat/messages/{message.id}/attachment"
+    assert client_for(company_ta).get(url).status_code == 200
+    message.attachment.storage.delete(message.attachment.name)
+    assert client_for(company_ta).get(url).status_code == 404
+
+
 def test_system_message_has_no_author(client_for, company_ta: User, company: Company) -> None:
     channel = ChannelFactory(job=JobFactory(company=company, created_by=company_ta))
     MessageFactory(channel=channel, author=None, kind=MessageKind.SYSTEM, body="submitted")

@@ -7,8 +7,11 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
-from apps.chat.attachments import MAX_ATTACHMENT_BYTES, validate_attachment
-from apps.core.documents import MAX_DOCX_ENTRIES
+from apps.core.attachments import (
+    MAX_ATTACHMENT_BYTES,
+    MAX_DOCX_ENTRIES,
+    validate_attachment,
+)
 from apps.core.testing.pdf import make_pdf
 
 

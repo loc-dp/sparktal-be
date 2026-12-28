@@ -81,6 +81,33 @@ def test_first_staff_post_adds_join_line_once(
     assert thread.messages.filter(body=JOINED).count() == 1
 
 
+def test_a_failed_first_staff_post_takes_the_join_line_back(
+    client_for, staff_user: User, thread: Channel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = thread.last_message_at
+    lines: list[int] = []
+
+    def fail(channel: Channel, **kwargs: Any) -> None:
+        lines.append(channel.messages.filter(body=JOINED).count())
+        raise RuntimeError("boom")
+
+    client = client_for(staff_user)
+    url = f"{CHANNELS}/{thread.pk}/messages"
+    with monkeypatch.context() as patch:
+        patch.setattr("apps.chat.serializers.post_message", fail)
+        with pytest.raises(RuntimeError, match="boom"):
+            client.post(url, {"body": "Hi both"}, format="multipart")
+
+    assert lines == [1]  # it was written, and went with the message
+    assert not thread.messages.exists()
+    thread.refresh_from_db()
+    assert thread.last_message_at == before
+
+    # Ops has still not arrived, so the next post says so.
+    assert client.post(url, {"body": "Hi both"}, format="multipart").status_code == 201
+    assert thread.messages.filter(body=JOINED).count() == 1
+
+
 def test_company_and_recruiter_messages_never_add_join_line(
     client_for, company_ta: User, recruiter_user: User, thread: Channel
 ) -> None:

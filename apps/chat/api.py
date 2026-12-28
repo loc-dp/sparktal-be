@@ -24,10 +24,10 @@ from apps.chat.access import (
     with_counterpart_read,
     with_unread_count,
 )
-from apps.chat.events import queue_broadcast
-from apps.chat.mentions import announce, mentionable
+from apps.chat.mentions import mentionable
 from apps.chat.models import LAST_ACTIVITY, Channel, ChannelRead, Message, MessageKind
 from apps.chat.pagination import ChannelCursorPagination
+from apps.chat.posting import post_system_message
 from apps.chat.serializers import (
     LATEST_MESSAGE,
     ChannelListQuerySerializer,
@@ -40,10 +40,9 @@ from apps.chat.serializers import (
     ReadResultSerializer,
     ReadSerializer,
 )
-from apps.core.http import file_response
+from apps.core.http import file_response, open_or_404
 from apps.core.search import matches
 from apps.core.throttling import WriteScopedThrottleMixin
-from apps.hiring.discussion import post_system_message
 
 # Stored in English, like every system line; the frontend translates it.
 OPS_JOINED = "Sparktal Ops joined"
@@ -291,15 +290,10 @@ class ChannelMessagesView(WriteScopedThrottleMixin, APIView):
             data=request.data, context={"request": request, "channel": channel}
         )
         serializer.is_valid(raise_exception=True)
-        client_id = (serializer.validated_data.get("client_id") or "").strip() or None
         with transaction.atomic():
             if is_sparktal_staff(request.user):
                 announce_ops_joined(channel)
             message = serializer.save()
-            if client_id:
-                message._client_id = client_id  # type: ignore[attr-defined]
-            transaction.on_commit(lambda: queue_broadcast(message), robust=True)
-            announce(message, channel)
         return Response(
             MessageSerializer(message, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
@@ -379,17 +373,11 @@ class MessageAttachmentView(APIView):
             .select_related("channel", "channel__job", "channel__recruiter")
             .first()
         )
-        if message is None or not message.attachment:
+        if message is None or not can_access_channel(cast(User, request.user), message.channel):
             raise Http404
-        if not can_access_channel(cast(User, request.user), message.channel):
-            raise Http404
-        try:
-            handle = message.attachment.open("rb")
-        except (FileNotFoundError, OSError) as error:
-            raise Http404 from error
         return file_response(
             request,
-            handle,
+            open_or_404(message.attachment),
             filename=message.attachment_name or "attachment",
             content_type="application/octet-stream",
         )

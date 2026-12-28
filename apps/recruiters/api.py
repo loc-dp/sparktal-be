@@ -14,8 +14,8 @@ from apps.companies.models import Company
 from apps.core.errors import coded
 from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
 from apps.jobs.bounty import commission_estimate
-from apps.jobs.marketplace import annotate_joined_jobs
 from apps.jobs.models import Job, JobStatus
+from apps.jobs.queries import annotate_joined_jobs
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter, recruiter_profile_of
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.serializers import (

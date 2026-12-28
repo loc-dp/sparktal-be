@@ -162,7 +162,9 @@ compose() {
       if [ "${FAKE_STALE_OVERRIDE:-}" = worker-io ]; then
         echo "- celery -A config worker -l info -Q io -P threads --concurrency=16"
       else
-        echo "- exec celery -A config worker -l info -Q io -P threads --concurrency=8 -B --schedule x"
+        # Folded the way Compose v5 on the VPS prints a long command.
+        printf '%s\n' "- find /tmp -name 'celerybeat-schedule*' -exec touch {} +; exec" \
+          "  celery -A config worker -l info -Q io -P threads --concurrency=8 -B --schedule" "  x"
       fi
       ;;
     "ps -a -q "*)

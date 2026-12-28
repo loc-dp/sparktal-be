@@ -60,6 +60,8 @@ if [ -f compose.vps.yaml ] \
   && grep -qE "^([^#]*[^[:alnum:]_#-])?worker-io[^[:alnum:]_:-]*:([[:space:]]|\$)" compose.vps.yaml; then
   exit 4
 fi
+# Compose may fold a long command over several lines.
+config=$(printf "%s\n" "$config" | tr -s "[:space:]" " ")
 printf "%s\n" "$config" | grep -q "default,llm" || exit 3
 printf "%s\n" "$config" | grep -q -e "exec celery -A config worker -l info -Q io -P threads --concurrency=[0-9]* -B " || exit 3'
 

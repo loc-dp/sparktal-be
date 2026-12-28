@@ -63,7 +63,8 @@ package = false
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-extend-exclude = [".venv", "media", "staticfiles"]
+# evals/cv and evals/jd are scripts run by hand, moved in as they had been used.
+extend-exclude = [".venv", "media", "staticfiles", "evals/cv", "evals/jd"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "DJ", "SIM", "RUF", "PT"]
@@ -81,7 +82,7 @@ known-first-party = ["apps", "config"]
 python_version = "3.13"
 strict = true
 plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
-exclude = ["^\\.venv/", "/migrations/"]
+exclude = ["^\\.venv/", "/migrations/", "^evals/(cv|jd)/"]
 
 [[tool.mypy.overrides]]
 module = [

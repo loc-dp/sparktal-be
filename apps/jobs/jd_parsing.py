@@ -15,6 +15,8 @@ from apps.core.documents import ClaudeRead, anthropic_client, read_with_claude, 
 # Long JDs list 30+ bullets copied word for word, and Haiku thinks first even at effort low:
 # one long JD came to 7,956 output tokens in the eval. The cap costs nothing unless used.
 MAX_OUTPUT_TOKENS = 16000
+# One attempt must end well inside the Celery limits, whatever the environment asks for.
+MAX_TIMEOUT_SECONDS = 50.0
 OUTPUT_CONFIG: OutputConfigParam = {"effort": "low"}
 
 
@@ -274,7 +276,8 @@ def instructions() -> str:
 
 
 def _client() -> anthropic.Anthropic:
-    return anthropic_client(settings.ANTHROPIC_API_KEY, settings.JD_PARSE_TIMEOUT_SECONDS)
+    timeout = min(settings.JD_PARSE_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS)
+    return anthropic_client(settings.ANTHROPIC_API_KEY, timeout)
 
 
 def is_enabled() -> bool:
@@ -282,7 +285,7 @@ def is_enabled() -> bool:
 
 
 def llm_extract(data: bytes, filename: str, text: str) -> ClaudeRead | None:
-    """Return Claude's raw fields and cost, or None when no reply came back at all."""
+    """Return Claude's raw fields and cost, or None when nothing was sent to it."""
     if not is_enabled():
         return None
     source = source_block(data, filename, text, "jd")

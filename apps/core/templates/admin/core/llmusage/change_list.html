@@ -1,0 +1,44 @@
+{% extends "admin/change_list.html" %}
+
+{% block content %}
+  {% if usage_summary %}
+    <div class="module">
+      <table>
+        <caption>Totals for the current filters</caption>
+        <tbody>
+          <tr><th scope="row">Calls</th><td>{{ usage_summary.calls }}</td></tr>
+          <tr><th scope="row">Failed</th><td>{{ usage_summary.failed }}</td></tr>
+          <tr><th scope="row">Fallbacks to the rules</th><td>{{ usage_summary.fallbacks }}</td></tr>
+          <tr>
+            <th scope="row">Estimated cost (USD)</th>
+            <td>
+              <strong>{{ usage_summary.cost_usd }}</strong>,
+              and {{ usage_summary.unknown_cost }} row{{ usage_summary.unknown_cost|pluralize }} with unknown cost, not in the total
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% if usage_summary.tenants %}
+      <div class="module">
+        <table>
+          <caption>Tenants that cost the most</caption>
+          <thead>
+            <tr><th scope="col">Tenant</th><th scope="col">Kind</th><th scope="col">Calls</th><th scope="col">Estimated cost (USD)</th></tr>
+          </thead>
+          <tbody>
+            {% for tenant in usage_summary.tenants %}
+              <tr>
+                <td>{% firstof tenant.name tenant.id %}</td>
+                <td>{{ tenant.kind }}</td>
+                <td>{{ tenant.calls }}</td>
+                <td>{{ tenant.cost }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  {% endif %}
+  {{ block.super }}
+{% endblock %}

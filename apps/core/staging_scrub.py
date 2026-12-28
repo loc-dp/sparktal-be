@@ -3,9 +3,9 @@
 `scrub` rewrites every personal field the platform stores (people's names, emails, phones,
 dates of birth, CV text and files, headhunter profile details), every free-text field written
 about a person (chat messages, interview feedback, company notes, approval, placement and
-rejection notes) and the Django admin log, and leaves the business data staging needs to
-exercise screens (companies, jobs, stages, Q&A). It runs only through `manage.py scrub_staging`,
-which refuses unless STAGING_SCRUB_ALLOWED=true.
+rejection notes), the Django admin log and production's Claude usage, and leaves the business
+data staging needs to exercise screens (companies, jobs, stages, Q&A). It runs only through
+`manage.py scrub_staging`, which refuses unless STAGING_SCRUB_ALLOWED=true.
 """
 
 import io
@@ -23,6 +23,7 @@ from pypdf import PdfWriter
 from apps.accounts.models import User
 from apps.candidates.models import Application, Candidate, CvParse
 from apps.chat.models import Message
+from apps.core.models import LlmUsage
 from apps.exports.models import CvExport
 from apps.hiring.models import (
     ApprovalRequest,
@@ -52,6 +53,7 @@ class ScrubReport:
     notifications: int = 0
     notes: int = 0
     admin_log: int = 0
+    llm_usage: int = 0
 
     def __str__(self) -> str:
         return " ".join(f"{name}={value}" for name, value in vars(self).items())
@@ -204,4 +206,6 @@ def scrub(keep_emails: set[str], staff_password: str) -> ScrubReport:
         report.notifications, _ = Notification.objects.all().delete()
         # Object names and change messages of admin edits (people's names, emails).
         report.admin_log, _ = LogEntry.objects.all().delete()
+        # Production's calls: staging's alerts would report them as its own.
+        report.llm_usage, _ = LlmUsage.objects.all().delete()
     return report

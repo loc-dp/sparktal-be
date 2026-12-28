@@ -1,6 +1,5 @@
 import csv
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,6 +8,7 @@ from django.core.management.base import CommandError
 
 from apps.candidates import llm_parsing
 from apps.candidates.llm_parsing import ParsedCv
+from apps.core.testing.claude import FakeClaude, reply
 from apps.core.testing.pdf import make_pdf
 
 CV = "Truong My Hanh\nPayments Backend Lead\nEmail: myhanh.truong@gmail.com\n"
@@ -35,18 +35,8 @@ def test_it_writes_one_row_per_file_and_field(
         current_salary=None,
         expected_salary=None,
     )
-    reply = SimpleNamespace(
-        stop_reason="end_turn",
-        parsed_output=output,
-        model="claude-sonnet-5-5",
-        usage=SimpleNamespace(input_tokens=1, output_tokens=1),
-        _request_id="r",
-    )
-    monkeypatch.setattr(
-        llm_parsing,
-        "_client",
-        lambda: SimpleNamespace(messages=SimpleNamespace(parse=lambda **_: reply)),
-    )
+    claude = FakeClaude(reply(output.model_dump(), model="claude-sonnet-5-5"))
+    monkeypatch.setattr(llm_parsing, "_client", lambda: claude)
     (tmp_path / "hanh.pdf").write_bytes(make_pdf(CV))
     (tmp_path / "notes.txt").write_text("ignored")
     out = tmp_path / "report.csv"

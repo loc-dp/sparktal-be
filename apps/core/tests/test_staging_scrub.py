@@ -16,6 +16,7 @@ from apps.candidates.models import Application, Candidate, CvParse
 from apps.candidates.tests.factories import ApplicationFactory, CvParseFactory
 from apps.chat.models import Message
 from apps.chat.tests.factories import MessageFactory
+from apps.core.models import LlmFeature, LlmTenantKind, LlmUsage
 from apps.core.staging_scrub import PLACEHOLDER_NAME, scrub
 from apps.hiring.models import CandidateNote, Feedback, StageAction
 from apps.hiring.tests.factories import (
@@ -69,6 +70,14 @@ def world() -> dict[str, Any]:
     )
     parse = CvParseFactory(owner=recruiter, fields={"full_name": "Truong My Hanh"})
     Notification.objects.create(user=staff, kind="mention", payload={"candidate": "Nguyen Van A"})
+    LlmUsage.objects.create(
+        feature=LlmFeature.CV_PARSE,
+        tenant_kind=LlmTenantKind.RECRUITER,
+        tenant_id=recruiter.pk,
+        parse_id=parse.pk,
+        model="claude-haiku-5-5",
+        outcome="ok",
+    )
     return {
         "application": application,
         "candidate": candidate,
@@ -107,6 +116,7 @@ def test_command_runs_and_reports(world: dict[str, Any]) -> None:
     out = StringIO()
     call_command("scrub_staging", stdout=out)
     assert "users=" in out.getvalue()
+    assert "llm_usage=1" in out.getvalue()
     world["candidate"].refresh_from_db()
     assert world["candidate"].email.endswith("@example.invalid")
 
@@ -179,6 +189,12 @@ def test_files_point_to_placeholder(world: dict[str, Any]) -> None:
         assert handle.read(5) == b"%PDF-"
 
 
+def test_production_claude_usage_is_removed(world: dict[str, Any]) -> None:
+    """Kept, staging's own alert would report production's spend."""
+    assert scrub(KEEP, STAFF_PASSWORD).llm_usage == 1
+    assert not LlmUsage.objects.exists()
+
+
 def test_idempotent(world: dict[str, Any]) -> None:
     scrub(KEEP, STAFF_PASSWORD)
     report = scrub(KEEP, STAFF_PASSWORD)
@@ -187,6 +203,7 @@ def test_idempotent(world: dict[str, Any]) -> None:
     assert report.recruiters == 0
     assert report.notifications == 0
     assert report.notes == 0
+    assert report.llm_usage == 0
     assert report.admin_log == 0
 
 

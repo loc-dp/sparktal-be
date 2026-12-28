@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers, status
@@ -28,6 +29,7 @@ from apps.companies.models import Location
 from apps.core.errors import EMAIL_INVALID, PHONE_INVALID, coded
 from apps.core.fields import PhoneField
 from apps.core.files import staged_file
+from apps.core.llm_retry import CEILING_PER_QUOTA
 from apps.hiring.duplicates import duplicate_owner
 from apps.recruiters.models import RecruiterProfile
 
@@ -140,9 +142,23 @@ class CompanyPoolEntrySerializer(serializers.Serializer[object]):
 
 
 class CvParseSerializer(serializers.ModelSerializer[CvParse]):
+    # Declared, as `CandidateSerializer.location` is: "" until the parse is done.
+    reader = serializers.ChoiceField(
+        choices=CvParseReader.choices, allow_blank=True, read_only=True
+    )
+
     class Meta:
         model = CvParse
-        fields = ("id", "status", "fields", "error", "filename", "created_at", "finished_at")
+        fields = (
+            "id",
+            "status",
+            "fields",
+            "reader",
+            "error",
+            "filename",
+            "created_at",
+            "finished_at",
+        )
         read_only_fields = fields
 
 
@@ -186,11 +202,24 @@ def earlier_read(owner: RecruiterProfile, file_sha256: str) -> CvParse | None:
     )
 
 
-def parses_started(owner: RecruiterProfile) -> int:
-    """Parses that ran a reader in the window; reused ones cost nothing and do not count."""
+def _parses_in_window(owner: RecruiterProfile) -> QuerySet[CvParse]:
+    """Parses that ran a reader; reused ones cost nothing and never count."""
     return CvParse.objects.filter(
         owner=owner, reused=False, created_at__gte=timezone.now() - CV_PARSE_WINDOW
-    ).count()
+    )
+
+
+def parses_started(owner: RecruiterProfile) -> int:
+    """Parses charged to the quota: all in the window but the free failures."""
+    return _parses_in_window(owner).filter(infra_failure=False).count()
+
+
+def quota_reached(owner: RecruiterProfile) -> bool:
+    limit: int = settings.CV_PARSE_DAILY_LIMIT
+    return (
+        parses_started(owner) >= limit
+        or _parses_in_window(owner).count() >= limit * CEILING_PER_QUOTA
+    )
 
 
 class CvParseCreateSerializer(serializers.Serializer[CvParse]):
@@ -211,7 +240,7 @@ class CvParseCreateSerializer(serializers.Serializer[CvParse]):
             with transaction.atomic():
                 self._save_locked(attempt, upload)
             return attempt
-        if parses_started(owner) >= settings.CV_PARSE_DAILY_LIMIT:
+        if quota_reached(owner):
             raise CvParseQuotaExceeded
         with staged_file(attempt, "file", filename, upload) as staged:
 
@@ -241,7 +270,7 @@ class CvParseCreateSerializer(serializers.Serializer[CvParse]):
             attempt.fields = earlier.fields
             attempt.reader = earlier.reader
             attempt.started_at = attempt.finished_at = timezone.now()
-        elif parses_started(owner) >= settings.CV_PARSE_DAILY_LIMIT:
+        elif quota_reached(owner):
             raise CvParseQuotaExceeded
         else:
             attempt.file = file

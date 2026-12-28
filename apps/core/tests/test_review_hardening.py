@@ -1,7 +1,6 @@
 """Regression tests for security, concurrency, search, and ops hardening."""
 
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -28,6 +27,7 @@ from apps.core.documents import (
     source_block,
 )
 from apps.core.staging_scrub import scrub
+from apps.core.testing.claude import FakeClaude, reply
 from apps.hiring.models import Interview, InterviewFormat
 from apps.jobs.models import ChangeKind, JdParse, Job, JobChangeRequest, JobStatus
 from apps.jobs.tests.factories import JobFactory
@@ -176,23 +176,13 @@ def test_large_unreadable_pdf_fails_closed_and_docx_tag_escaped() -> None:
 
 
 def test_read_with_claude_uses_system_prompt() -> None:
-    captured: dict[str, Any] = {}
-
     class Shape(BaseModel):
         title: str | None
 
-    def parse(**kwargs: Any) -> Any:
-        captured.update(kwargs)
-        return SimpleNamespace(
-            stop_reason="end_turn",
-            parsed_output=Shape(title="Engineer"),
-            model="claude-test",
-            usage=SimpleNamespace(input_tokens=10, output_tokens=5),
-            _request_id="req_1",
-        )
+    claude = FakeClaude(reply({"title": "Engineer"}))
 
     read_with_claude(
-        SimpleNamespace(messages=SimpleNamespace(parse=parse)),
+        claude,
         model="claude-test",
         source={"type": "text", "text": "<cv>Jane</cv>"},
         instructions="Extract fields.",
@@ -201,6 +191,7 @@ def test_read_with_claude_uses_system_prompt() -> None:
         output_config={"effort": "low"},
         label="CV",
     )
+    captured = claude.calls[0]
     assert captured["system"] == f"Extract fields.{DATA_ONLY_GUARD}"
     assert captured["messages"] == [
         {"role": "user", "content": [{"type": "text", "text": "<cv>Jane</cv>"}]}

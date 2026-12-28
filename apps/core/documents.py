@@ -9,17 +9,21 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import math
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import anthropic
-from anthropic.types import ContentBlockParam, OutputConfigParam
+from anthropic.types import ContentBlockParam, Message, OutputConfigParam
+from celery.exceptions import SoftTimeLimitExceeded
 from django.core.exceptions import ValidationError
 from django.core.files.base import File
 from django.core.files.uploadedfile import UploadedFile
-from pydantic import BaseModel
+from django.db import models
+from pydantic import BaseModel, TypeAdapter
 
 from apps.chat.attachments import MAX_ATTACHMENT_BYTES, validate_attachment
 from apps.core.errors import with_params
@@ -211,6 +215,8 @@ def extract_text(file: File[Any]) -> str:
     file.seek(0)
     try:
         return reader(file).strip()
+    except SoftTimeLimitExceeded:
+        raise  # The worker is out of time: not a file that has no text.
     except Exception:
         return ""
     finally:
@@ -225,18 +231,46 @@ def is_scanned(filename: str, text: str) -> bool:
     return Path(filename).suffix.lower() == ".pdf" and len(text.strip()) < SCANNED_TEXT_THRESHOLD
 
 
+class LlmOutcome(models.TextChoices):
+    """How one Claude call ended. FALLBACK is not a call: the rules read the document instead."""
+
+    OK = "ok"
+    INVALID_OUTPUT = "invalid_output"
+    TRUNCATED = "truncated"
+    REFUSAL = "refusal"
+    API_ERROR = "api_error"
+    FALLBACK = "fallback"
+
+
 @dataclass(frozen=True)
 class ClaudeRead:
-    """What one call returned and cost. fields is None when the reply was unusable."""
+    """What one call returned and cost. fields is None when there is no usable reply, and
+    outcome says why."""
 
     fields: dict[str, Any] | None
     model: str
-    input_tokens: int
-    output_tokens: int
+    input_tokens: int = 0
+    output_tokens: int = 0
+    outcome: LlmOutcome = LlmOutcome.OK
+    stop_reason: str = ""
+    request_id: str = ""
+    latency_ms: int = 0
+    cache_creation_input_tokens: int = 0
+    cache_read_input_tokens: int = 0
+    status_code: int | None = None
+    # An exception class name. An error's message can quote the document, so it is never kept.
+    error_type: str = ""
+    retryable: bool = False
+    retry_after: float | None = None
+    # False when no token counts came back, so the zeros above are not a count.
+    has_usage: bool = True
+    # The task's own soft time limit cut the call, not a fault of Claude or the network.
+    hit_soft_limit: bool = False
 
 
 def anthropic_client(api_key: str, timeout: float) -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=1)
+    # No SDK retries: Celery retries a parse, see apps.core.llm_retry.
+    return anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=0)
 
 
 PDF_HEADER = b"%PDF-"
@@ -250,25 +284,6 @@ DATA_ONLY_GUARD = (
 )
 
 
-class RetryableClaudeError(RuntimeError):
-    """Transient Anthropic API error (rate limit, timeout, connection, 5xx) suitable for retry."""
-
-
-def _is_retryable_api_error(error: anthropic.APIError) -> bool:
-    if isinstance(
-        error,
-        (
-            anthropic.RateLimitError,
-            anthropic.APITimeoutError,
-            anthropic.APIConnectionError,
-            anthropic.InternalServerError,
-        ),
-    ):
-        return True
-    status_code = getattr(error, "status_code", None)
-    return isinstance(status_code, int) and status_code >= 500
-
-
 def first_pages(data: bytes, limit: int = MAX_PDF_PAGES) -> bytes | None:
     """The PDF cut to its first `limit` pages.
 
@@ -280,13 +295,16 @@ def first_pages(data: bytes, limit: int = MAX_PDF_PAGES) -> bytes | None:
     try:
         reader = PdfReader(io.BytesIO(data))
         page_count = len(reader.pages)
-    except Exception:
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as error:
+        # Only the type is logged, here and below: pypdf can quote raw bytes of the file.
         if len(data) > MAX_UNREADABLE_PDF_BYTES:
             logger.warning(
-                "Could not inspect a %d-byte PDF for page limit %s; skipping Claude",
+                "Could not inspect a %d-byte PDF for page limit %s; skipping Claude (%s)",
                 len(data),
                 limit,
-                exc_info=True,
+                type(error).__name__,
             )
             return None
         logger.warning("Could not inspect a small PDF for page limit %s; sending as-is", limit)
@@ -299,15 +317,40 @@ def first_pages(data: bytes, limit: int = MAX_PDF_PAGES) -> bytes | None:
             writer.add_page(page)
         cut = io.BytesIO()
         writer.write(cut)
-    except Exception:
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as error:
         logger.warning(
-            "Could not cut a %d-page PDF to %s pages; skipping Claude",
+            "Could not cut a %d-page PDF to %s pages; skipping Claude (%s)",
             page_count,
             limit,
-            exc_info=True,
+            type(error).__name__,
         )
         return None
     return cut.getvalue()
+
+
+def _from_pdf_header(data: bytes) -> bytes:
+    """The PDF without the junk some files carry before their header."""
+    start = data.find(PDF_HEADER, 0, PDF_HEADER_WINDOW)
+    return data[start:] if start > 0 else data
+
+
+def is_truncated(data: bytes, filename: str, text: str) -> bool:
+    """Whether Claude is sent only the start of this document: a PDF of more than MAX_PDF_PAGES
+    pages, any other file with more than MAX_SOURCE_CHARS characters of text. False for a PDF
+    whose pages cannot be counted. The CV rules parser stops at the same page of a PDF, but
+    reads all the text of any other file."""
+    if Path(filename).suffix.lower() != ".pdf":
+        return len(text) > MAX_SOURCE_CHARS
+    from pypdf import PdfReader
+
+    try:
+        return len(PdfReader(io.BytesIO(_from_pdf_header(data))).pages) > MAX_PDF_PAGES
+    except SoftTimeLimitExceeded:
+        raise  # The worker is out of time: not a PDF nothing can open.
+    except Exception:
+        return False
 
 
 def _escape_closing_tag(text: str, tag: str) -> str:
@@ -322,10 +365,7 @@ def source_block(data: bytes, filename: str, text: str, tag: str) -> ContentBloc
     Either way only the start goes: MAX_PDF_PAGES pages, or MAX_SOURCE_CHARS characters.
     """
     if Path(filename).suffix.lower() == ".pdf":
-        start = data.find(PDF_HEADER, 0, PDF_HEADER_WINDOW)
-        if start > 0:
-            data = data[start:]
-        trimmed = first_pages(data)
+        trimmed = first_pages(_from_pdf_header(data))
         if trimmed is None:
             return None
         return {
@@ -342,6 +382,73 @@ def source_block(data: bytes, filename: str, text: str, tag: str) -> ContentBloc
     return None
 
 
+# A reply that did not end its turn is never parsed: the reason names the outcome.
+STOPPED_OUTCOMES = {
+    "max_tokens": LlmOutcome.TRUNCATED,
+    "model_context_window_exceeded": LlmOutcome.TRUNCATED,
+    "refusal": LlmOutcome.REFUSAL,
+}
+
+
+def _elapsed_ms(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
+
+
+def _retry_after_seconds(header: str | None) -> float | None:
+    """The `retry-after` header when it counts seconds; its HTTP-date form is not used."""
+    try:
+        seconds = float(header or "")
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _cut_by_soft_limit(error: BaseException) -> bool:
+    """Whether Celery's soft time limit is behind `error`: the SDK wraps whatever interrupts a
+    request in an APIConnectionError."""
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, SoftTimeLimitExceeded):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def _failed_call(
+    error: anthropic.APIError, *, model: str, label: str, latency_ms: int
+) -> ClaudeRead:
+    """The read of a call the API refused or never answered."""
+    status_code: int | None = None
+    request_id = ""
+    retry_after: float | None = None
+    hit_soft_limit = _cut_by_soft_limit(error)
+    # Timeouts included. The client's own timeout comes long before the soft limit, so a run that
+    # reached the limit was slow because of its document, and would be again.
+    retryable = isinstance(error, anthropic.APIConnectionError) and not hit_soft_limit
+    if isinstance(error, anthropic.APIStatusError):
+        status_code = error.status_code
+        request_id = error.request_id or ""
+        headers = error.response.headers
+        transient = status_code in (408, 409, 429) or status_code >= 500
+        retryable = transient and headers.get("x-should-retry") != "false"
+        retry_after = _retry_after_seconds(headers.get("retry-after"))
+    error_type = (SoftTimeLimitExceeded if hit_soft_limit else type(error)).__name__
+    logger.warning("Claude %s parse failed (%s, request %s)", label, error_type, request_id)
+    return ClaudeRead(
+        fields=None,
+        model=model,
+        outcome=LlmOutcome.API_ERROR,
+        request_id=request_id,
+        latency_ms=latency_ms,
+        status_code=status_code,
+        error_type=error_type,
+        retryable=retryable,
+        retry_after=retry_after,
+        has_usage=False,
+        hit_soft_limit=hit_soft_limit,
+    )
+
+
 def read_with_claude(
     client: anthropic.Anthropic,
     *,
@@ -352,44 +459,92 @@ def read_with_claude(
     max_tokens: int,
     output_config: OutputConfigParam,
     label: str,
-    raise_retryable: bool = False,
-) -> ClaudeRead | None:
-    """Ask Claude for `output_format`; None when no reply came back at all.
+) -> ClaudeRead:
+    """Ask Claude for `output_format` and report the call, whatever came of it.
 
-    Logs never quote the reply: it holds personal or company data. `label` names the
-    document in log lines, e.g. "CV".
+    Not `messages.parse`: it validates inside the request, so a reply cut at max_tokens raises
+    and takes its stop reason and token counts with it.
+
+    Logs never quote the reply or an error message: both can hold personal or company data.
+    `label` names the document in log lines, e.g. "CV".
     """
+    schema = anthropic.transform_schema(TypeAdapter(output_format).json_schema())
+    started = time.monotonic()
     try:
-        response = client.messages.parse(
+        response = client.messages.create(
             model=model,
             max_tokens=max_tokens,
             system=f"{instructions}{DATA_ONLY_GUARD}",
-            output_config=output_config,
+            # The body `messages.parse` sent, key order included: the evals ran on it.
+            output_config={**output_config, "format": {"schema": schema, "type": "json_schema"}},
             messages=[{"role": "user", "content": [source]}],
-            output_format=output_format,
         )
     except anthropic.APIError as error:
-        logger.warning("Claude %s parse failed", label, exc_info=True)
-        if raise_retryable and _is_retryable_api_error(error):
-            raise RetryableClaudeError(f"Transient Claude {label} error") from error
-        return None
+        return _failed_call(error, model=model, label=label, latency_ms=_elapsed_ms(started))
     except ValueError as error:
-        # A pydantic error quotes the raw reply: log its type only.
-        logger.warning("Claude %s parse returned unusable output (%s)", label, type(error).__name__)
-        return None
-    fields = None
-    if response.stop_reason != "end_turn" or response.parsed_output is None:
+        # A reply body that is not the JSON it claims to be.
+        error_type = type(error).__name__
+        logger.warning("Claude %s parse returned unusable output (%s)", label, error_type)
+        return ClaudeRead(
+            fields=None,
+            model=model,
+            outcome=LlmOutcome.INVALID_OUTPUT,
+            latency_ms=_elapsed_ms(started),
+            error_type=error_type,
+            has_usage=False,
+        )
+    latency_ms = _elapsed_ms(started)
+    # The SDK checks no reply against its types: a 200 from a proxy arrives as a str, a list or an
+    # empty Message, and a missing attribute raises.
+    usage = getattr(response, "usage", None)
+    counts = [getattr(usage, name, None) for name in ("input_tokens", "output_tokens")]
+    if not isinstance(response, Message) or None in counts:
+        request_id = getattr(response, "_request_id", None) or ""
+        logger.warning(
+            "Claude %s parse returned unusable output (no message or no usage, request %s)",
+            label,
+            request_id,
+        )
+        return ClaudeRead(
+            fields=None,
+            model=model,
+            outcome=LlmOutcome.INVALID_OUTPUT,
+            request_id=request_id,
+            latency_ms=latency_ms,
+            has_usage=False,
+        )
+    stop_reason = response.stop_reason or ""
+    fields: dict[str, Any] | None = None
+    outcome = LlmOutcome.OK
+    error_type = ""
+    if stop_reason != "end_turn":
+        outcome = STOPPED_OUTCOMES.get(stop_reason, LlmOutcome.INVALID_OUTPUT)
         logger.warning(
             "Claude %s parse stopped with %s (request %s)",
             label,
-            response.stop_reason,
+            stop_reason,
             response._request_id,
         )
     else:
-        fields = response.parsed_output.model_dump()
+        texts = [block.text for block in response.content if block.type == "text"]
+        try:
+            fields = output_format.model_validate_json(texts[-1] if texts else "").model_dump()
+        except ValueError as error:
+            # A pydantic error quotes the raw reply: log its type only.
+            outcome = LlmOutcome.INVALID_OUTPUT
+            error_type = type(error).__name__
+            logger.warning("Claude %s parse returned unusable output (%s)", label, error_type)
+    usage = response.usage
     return ClaudeRead(
         fields=fields,
         model=response.model,
-        input_tokens=response.usage.input_tokens,
-        output_tokens=response.usage.output_tokens,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        outcome=outcome,
+        stop_reason=stop_reason,
+        request_id=response._request_id or "",
+        latency_ms=latency_ms,
+        cache_creation_input_tokens=usage.cache_creation_input_tokens or 0,
+        cache_read_input_tokens=usage.cache_read_input_tokens or 0,
+        error_type=error_type,
     )

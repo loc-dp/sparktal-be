@@ -1,10 +1,11 @@
 import base64
-from types import SimpleNamespace
 from typing import Any
 
+import anthropic
 import pytest
 from django.conf import settings as django_settings
 
+from apps.core.testing.claude import FakeClaude, reply
 from apps.jobs import jd_parsing
 from apps.jobs.jd_parsing import ParsedJd, instructions, is_enabled, llm_extract
 
@@ -50,22 +51,16 @@ def parsed(**overrides: Any) -> ParsedJd:
 
 
 def fake_client(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    calls: list[dict[str, Any]] = []
-
-    def parse(**kwargs: Any) -> SimpleNamespace:
-        calls.append(kwargs)
-        return SimpleNamespace(
-            stop_reason="end_turn",
-            parsed_output=parsed(),
+    claude = FakeClaude(
+        reply(
+            parsed().model_dump(),
             model="claude-sonnet-5-5-20261001",
-            usage=SimpleNamespace(input_tokens=3100, output_tokens=640),
-            _request_id="req_jd",
+            input_tokens=3100,
+            output_tokens=640,
         )
-
-    monkeypatch.setattr(
-        jd_parsing, "_client", lambda: SimpleNamespace(messages=SimpleNamespace(parse=parse))
     )
-    return calls
+    monkeypatch.setattr(jd_parsing, "_client", lambda: claude)
+    return claude.calls
 
 
 @pytest.fixture
@@ -114,7 +109,9 @@ def test_a_pdf_goes_to_the_jd_model_as_a_document(
     assert (read.input_tokens, read.output_tokens) == (3100, 640)
     call = calls[0]
     assert call["model"] == "claude-sonnet-5-5"
-    assert call["output_format"] is ParsedJd
+    assert call["output_config"]["format"]["schema"] == anthropic.transform_schema(
+        ParsedJd.model_json_schema()
+    )
     document = call["messages"][0]["content"][0]
     assert base64.standard_b64decode(document["source"]["data"]) == PDF
 

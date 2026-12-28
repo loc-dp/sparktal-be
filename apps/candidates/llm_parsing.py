@@ -11,9 +11,11 @@ from pydantic import BaseModel
 from apps.companies.models import location_codes
 from apps.core.documents import ClaudeRead, anthropic_client, read_with_claude, source_block
 
-__all__ = ["ClaudeRead", "ParsedCv", "instructions", "llm_extract"]
+__all__ = ["ClaudeRead", "ParsedCv", "instructions", "is_enabled", "llm_extract"]
 
 MAX_OUTPUT_TOKENS = 4000
+# One attempt must end well inside the Celery limits, whatever the environment asks for.
+MAX_TIMEOUT_SECONDS = 30.0
 OUTPUT_CONFIG: OutputConfigParam = {"effort": "medium"}
 
 
@@ -114,12 +116,17 @@ def instructions() -> str:
 
 
 def _client() -> anthropic.Anthropic:
-    return anthropic_client(settings.ANTHROPIC_API_KEY, settings.CV_PARSE_TIMEOUT_SECONDS)
+    timeout = min(settings.CV_PARSE_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS)
+    return anthropic_client(settings.ANTHROPIC_API_KEY, timeout)
+
+
+def is_enabled() -> bool:
+    return bool(settings.ANTHROPIC_API_KEY and settings.CV_PARSE_MODEL)
 
 
 def llm_extract(data: bytes, filename: str, text: str) -> ClaudeRead | None:
-    """Return Claude's raw fields and cost, or None when no reply came back at all."""
-    if not (settings.ANTHROPIC_API_KEY and settings.CV_PARSE_MODEL):
+    """Return Claude's raw fields and cost, or None when nothing was sent to it."""
+    if not is_enabled():
         return None
     source = source_block(data, filename, text, "cv")
     if source is None:

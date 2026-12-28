@@ -1,33 +1,20 @@
 import base64
-from types import SimpleNamespace
 from typing import Any
 
 import anthropic
-import pydantic
 import pytest
+from anthropic.types import Message
 from django.conf import settings as django_settings
 
 from apps.candidates import llm_parsing
 from apps.candidates.llm_parsing import ParsedCv, llm_extract
+from apps.core.testing.claude import FakeClaude, api_error, reply
 
 PDF = b"%PDF-1.4 fake"
 TEXT = "Truong My Hanh\nmyhanh.truong@gmail.com"
 
 
-class FakeMessages:
-    def __init__(self, response: Any = None, error: Exception | None = None) -> None:
-        self.response = response
-        self.error = error
-        self.calls: list[dict[str, Any]] = []
-
-    def parse(self, **kwargs: Any) -> Any:
-        self.calls.append(kwargs)
-        if self.error is not None:
-            raise self.error
-        return self.response
-
-
-def reply(stop_reason: str = "end_turn", **overrides: Any) -> SimpleNamespace:
+def answer(stop_reason: str = "end_turn", **overrides: Any) -> Message:
     fields: dict[str, Any] = {
         "is_cv": True,
         "full_name": "Trương Mỹ Hạnh",
@@ -45,12 +32,12 @@ def reply(stop_reason: str = "end_turn", **overrides: Any) -> SimpleNamespace:
         "expected_salary": None,
         **overrides,
     }
-    return SimpleNamespace(
+    return reply(
+        fields,
         stop_reason=stop_reason,
-        parsed_output=ParsedCv(**fields),
         model="claude-haiku-5-5-20261001",
-        usage=SimpleNamespace(input_tokens=8400, output_tokens=520),
-        _request_id="req_test",
+        input_tokens=8400,
+        output_tokens=520,
     )
 
 
@@ -61,10 +48,10 @@ def with_key(settings: Any) -> Any:
     return settings
 
 
-def fake_client(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> FakeMessages:
-    messages = FakeMessages(**kwargs)
-    monkeypatch.setattr(llm_parsing, "_client", lambda: SimpleNamespace(messages=messages))
-    return messages
+def fake_client(monkeypatch: pytest.MonkeyPatch, step: Message | Exception) -> FakeClaude:
+    claude = FakeClaude(step)
+    monkeypatch.setattr(llm_parsing, "_client", lambda: claude)
+    return claude
 
 
 def test_test_settings_never_carry_an_api_key() -> None:
@@ -72,24 +59,24 @@ def test_test_settings_never_carry_an_api_key() -> None:
 
 
 def test_without_a_key_claude_is_never_called(monkeypatch: pytest.MonkeyPatch) -> None:
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     assert llm_extract(PDF, "cv.pdf", TEXT) is None
-    assert messages.calls == []
+    assert claude.calls == []
 
 
 def test_a_key_without_a_model_never_calls_claude(
     monkeypatch: pytest.MonkeyPatch, with_key: Any
 ) -> None:
     with_key.CV_PARSE_MODEL = ""
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     assert llm_extract(PDF, "cv.pdf", TEXT) is None
-    assert messages.calls == []
+    assert claude.calls == []
 
 
 def test_a_pdf_is_sent_as_a_document_block(monkeypatch: pytest.MonkeyPatch, with_key: Any) -> None:
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     read = llm_extract(PDF, "cv.pdf", TEXT)
 
@@ -97,10 +84,15 @@ def test_a_pdf_is_sent_as_a_document_block(monkeypatch: pytest.MonkeyPatch, with
     assert read.fields is not None
     assert read.fields["full_name"] == "Trương Mỹ Hạnh"
     assert read.fields["skills"] == ["Go", "Kafka"]
-    call = messages.calls[0]
+    call = claude.calls[0]
     assert call["model"] == "claude-sonnet-5-5"
-    assert call["output_format"] is ParsedCv
-    assert call["output_config"] == {"effort": "medium"}
+    assert call["output_config"] == {
+        "effort": "medium",
+        "format": {
+            "type": "json_schema",
+            "schema": anthropic.transform_schema(ParsedCv.model_json_schema()),
+        },
+    }
     document = call["messages"][0]["content"][0]
     assert document["type"] == "document"
     assert base64.standard_b64decode(document["source"]["data"]) == PDF
@@ -110,31 +102,31 @@ def test_bytes_before_the_pdf_header_are_dropped(
     monkeypatch: pytest.MonkeyPatch, with_key: Any
 ) -> None:
     # pdf-lib exports can start with a newline; Claude rejects those as "not valid".
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     llm_extract(b"\n" + PDF, "cv.pdf", TEXT)
 
-    document = messages.calls[0]["messages"][0]["content"][0]
+    document = claude.calls[0]["messages"][0]["content"][0]
     assert base64.standard_b64decode(document["source"]["data"]) == PDF
 
 
 def test_the_model_comes_from_settings(monkeypatch: pytest.MonkeyPatch, with_key: Any) -> None:
     with_key.CV_PARSE_MODEL = "claude-haiku-5-5"
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     llm_extract(PDF, "cv.pdf", TEXT)
 
-    assert messages.calls[0]["model"] == "claude-haiku-5-5"
+    assert claude.calls[0]["model"] == "claude-haiku-5-5"
 
 
 def test_a_docx_is_sent_as_its_extracted_text(
     monkeypatch: pytest.MonkeyPatch, with_key: Any
 ) -> None:
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     llm_extract(b"PK docx bytes", "cv.docx", TEXT)
 
-    first = messages.calls[0]["messages"][0]["content"][0]
+    first = claude.calls[0]["messages"][0]["content"][0]
     assert first["type"] == "text"
     assert TEXT in first["text"]
 
@@ -142,22 +134,25 @@ def test_a_docx_is_sent_as_its_extracted_text(
 def test_a_file_without_text_or_pdf_falls_back(
     monkeypatch: pytest.MonkeyPatch, with_key: Any
 ) -> None:
-    messages = fake_client(monkeypatch, response=reply())
+    claude = fake_client(monkeypatch, answer())
 
     assert llm_extract(b"\xd0\xcf\x11\xe0", "cv.doc", "") is None
-    assert messages.calls == []
+    assert claude.calls == []
 
 
 def test_an_api_failure_falls_back(monkeypatch: pytest.MonkeyPatch, with_key: Any) -> None:
-    fake_client(monkeypatch, error=anthropic.APIConnectionError(request=None))
+    fake_client(monkeypatch, api_error(None))
 
-    assert llm_extract(PDF, "cv.pdf", TEXT) is None
+    read = llm_extract(PDF, "cv.pdf", TEXT)
+
+    assert read is not None
+    assert (read.fields, read.outcome) == (None, "api_error")
 
 
 def test_the_model_and_tokens_of_a_reply_are_reported(
     monkeypatch: pytest.MonkeyPatch, with_key: Any
 ) -> None:
-    fake_client(monkeypatch, response=reply())
+    fake_client(monkeypatch, answer())
 
     read = llm_extract(PDF, "cv.pdf", TEXT)
 
@@ -170,7 +165,7 @@ def test_a_refusal_falls_back_but_still_reports_its_tokens(
     monkeypatch: pytest.MonkeyPatch, with_key: Any
 ) -> None:
     # The tokens were billed even though the reply is unusable.
-    fake_client(monkeypatch, response=reply(stop_reason="refusal"))
+    fake_client(monkeypatch, answer(stop_reason="refusal"))
 
     read = llm_extract(PDF, "cv.pdf", TEXT)
 
@@ -179,21 +174,23 @@ def test_a_refusal_falls_back_but_still_reports_its_tokens(
     assert (read.input_tokens, read.output_tokens) == (8400, 520)
 
 
-def truncated_output_error() -> pydantic.ValidationError:
-    try:
-        ParsedCv.model_validate_json('{"full_name": "Le Minh Tu", "email": "tu.le@gmail.com", "ye')
-    except pydantic.ValidationError as error:
-        return error
-    raise AssertionError("expected a validation error")
-
-
+@pytest.mark.parametrize(
+    ("stop_reason", "outcome"), [("max_tokens", "truncated"), ("end_turn", "invalid_output")]
+)
 def test_a_truncated_reply_falls_back_without_logging_cv_content(
-    monkeypatch: pytest.MonkeyPatch, with_key: Any, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
+    with_key: Any,
+    caplog: pytest.LogCaptureFixture,
+    stop_reason: str,
+    outcome: str,
 ) -> None:
-    # The SDK raises while parsing a cut-off reply; its message quotes the raw model output.
-    fake_client(monkeypatch, error=truncated_output_error())
+    cut_off = '{"full_name": "Le Minh Tu", "email": "tu.le@gmail.com", "ye'
+    fake_client(monkeypatch, reply(text=cut_off, stop_reason=stop_reason))
 
-    assert llm_extract(PDF, "cv.pdf", TEXT) is None
+    read = llm_extract(PDF, "cv.pdf", TEXT)
+
+    assert read is not None
+    assert (read.fields, read.outcome) == (None, outcome)
     assert "Claude CV parse" in caplog.text
     assert "tu.le@gmail.com" not in caplog.text
     assert "Le Minh Tu" not in caplog.text

@@ -10,3 +10,8 @@ staticfiles/
 .ruff_cache/
 .coverage
 htmlcov/
+# Parse eval data (real documents and what was read from them) stays outside the repository.
+evals/data/
+evals/**/*.jsonl
+evals/**/gold*.json
+evals/**/texts.json

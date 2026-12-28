@@ -46,6 +46,8 @@ class CvParseAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
         "llm_model",
         "input_tokens",
         "output_tokens",
+        "infra_failure",
+        "attempts",
         "created_at",
         "started_at",
         "finished_at",

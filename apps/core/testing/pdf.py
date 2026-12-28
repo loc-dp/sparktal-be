@@ -1,5 +1,6 @@
-"""Minimal, dependency-free PDF writer for tests and demo seed data."""
+"""Minimal PDF writers for tests and demo seed data; `make_pdf` needs no library."""
 
+import io
 import unicodedata
 
 
@@ -51,3 +52,16 @@ def make_pdf(text: str) -> bytes:
     out += b"trailer\n<< /Size %d /Root 1 0 R >>\n" % (len(objects) + 1)
     out += b"startxref\n%d\n%%%%EOF\n" % xref_at
     return bytes(out)
+
+
+def make_long_pdf(text: str, pages: int) -> bytes:
+    """`make_pdf(text)` with blank pages after it, `pages` in all."""
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    writer.append(PdfReader(io.BytesIO(make_pdf(text))))
+    for _ in range(pages - 1):
+        writer.add_blank_page(612, 792)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()

@@ -1,6 +1,8 @@
 """Compare the regex parser with Claude on a folder of real CVs.
 
 uv run python manage.py compare_cv_parsers ~/cv-samples --out cv-compare.csv
+
+Each CV is a paid Claude call that leaves no LlmUsage row: usage totals do not include this command.
 """
 
 import csv

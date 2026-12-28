@@ -224,7 +224,7 @@ class CvParseReader(models.TextChoices):
     RULES = "rules", "Rules"
 
 
-LLM_USAGE_FIELDS = ("llm_model", "input_tokens", "output_tokens")
+CALL_FIELDS = ("llm_model", "input_tokens", "output_tokens", "infra_failure")
 
 
 class CvParse(models.Model):
@@ -247,6 +247,13 @@ class CvParse(models.Model):
     file_sha256 = models.CharField(max_length=64, blank=True)
     # Copied from an earlier parse of the same file: no file stored, no Claude call made.
     reused = models.BooleanField(default=False)
+    # Not charged to the quota: Claude could not be reached or answered with an error the document
+    # did not cause (`llm_retry.is_free_failure`), or the reaper failed the row. Every other end
+    # counts, a soft time limit or a storage error before the call included.
+    # db_default, here and below: code from before these fields still inserts rows.
+    infra_failure = models.BooleanField(default=False, db_default=False)
+    # Attempts already used. A message may claim the row only for the attempt it was sent for.
+    attempts = models.PositiveSmallIntegerField(default=0, db_default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
@@ -274,18 +281,22 @@ class CvParse(models.Model):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
 
-    def mark_done(self, fields: dict[str, Any], reader: str) -> None:
-        self.status = CvParseStatus.DONE
-        self.fields = fields
-        self.reader = reader
-        self.error = ""
-        self.finished_at = timezone.now()
-        self.save(
-            update_fields=["status", "fields", "reader", "error", "finished_at", *LLM_USAGE_FIELDS]
-        )
+    def mark_done(self, fields: dict[str, Any], reader: str) -> bool:
+        return self._finish(status=CvParseStatus.DONE, fields=fields, reader=reader, error="")
 
-    def mark_failed(self, error: str) -> None:
-        self.status = CvParseStatus.FAILED
-        self.error = error
-        self.finished_at = timezone.now()
-        self.save(update_fields=["status", "error", "finished_at", *LLM_USAGE_FIELDS])
+    def mark_failed(self, error: str) -> bool:
+        return self._finish(status=CvParseStatus.FAILED, error=error)
+
+    def _finish(self, **outcome: Any) -> bool:
+        """Write `outcome` with what the call cost, unless the row is no longer RUNNING, and say
+        whether it was written. The first to finish wins: a worker that ends after the reaper gave
+        the row up, or after it was deleted, changes nothing."""
+        outcome["finished_at"] = timezone.now()
+        outcome.update({name: getattr(self, name) for name in CALL_FIELDS})
+        written = bool(
+            CvParse.objects.filter(pk=self.pk, status=CvParseStatus.RUNNING).update(**outcome)
+        )
+        if written:
+            for name, value in outcome.items():
+                setattr(self, name, value)
+        return written

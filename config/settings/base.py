@@ -1,5 +1,6 @@
 """Settings shared by every environment. Values come from the environment / `.env`."""
 
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -272,6 +273,24 @@ CELERY_BEAT_SCHEDULE = {
         "task": "jobs.purge_stale_jd_parses",
         "schedule": crontab(minute=47),
     },
+    # Every 2 minutes: a parse whose worker died, or that no worker got, must not stay open.
+    "reap-stuck-cv-parses": {
+        "task": "candidates.reap_stuck_cv_parses",
+        "schedule": crontab(minute="*/2"),
+    },
+    "reap-stuck-jd-parses": {
+        "task": "jobs.reap_stuck_jd_parses",
+        "schedule": crontab(minute="*/2"),
+    },
+    "alert-llm-spend": {
+        "task": "core.alert_llm_spend",
+        "schedule": crontab(minute="*/15"),
+    },
+    # Daily at 03:30: delete the LLM usage rows past their retention.
+    "purge-llm-usage": {
+        "task": "core.purge_llm_usage",
+        "schedule": crontab(hour=3, minute=30),
+    },
     # Daily at 03:15 Asia/Ho_Chi_Minh: prune expired Django sessions.
     "clear-expired-sessions": {
         "task": "core.clear_expired_sessions",
@@ -316,8 +335,52 @@ CV_PARSE_DAILY_LIMIT = env.int("CV_PARSE_DAILY_LIMIT", default=100)
 JD_PARSE_MODEL = env.str("JD_PARSE_MODEL", default="")
 # Parses anyone at one company may start in any 24 hours.
 JD_PARSE_DAILY_LIMIT = env.int("JD_PARSE_DAILY_LIMIT", default=50)
-# A JD is copied out line by line, so the reply is several times longer than a CV's.
-JD_PARSE_TIMEOUT_SECONDS = env.float("JD_PARSE_TIMEOUT_SECONDS", default=90.0)
+# A JD is copied out line by line, so the reply is several times longer than a CV's. Per attempt;
+# the code caps it at 50 (CV: 30), and Celery retries.
+JD_PARSE_TIMEOUT_SECONDS = env.float("JD_PARSE_TIMEOUT_SECONDS", default=50.0)
+# USD per million tokens, for the cost estimate on each LlmUsage row. Checked 2026-12-29 against
+# https://platform.claude.com/docs/en/about-claude/pricing. `long_prompt`, where a model has it,
+# replaces the prices of a whole call whose prompt is longer than `over_tokens`.
+LLM_PRICES_USD_PER_MTOK: dict[str, dict[str, Any]] = {
+    "claude-haiku-5-5": {
+        "input": "0.10",
+        "output": "0.50",
+        "cache_write": "0.125",
+        "cache_read": "0.01",
+        "long_prompt": {
+            "over_tokens": 100_000,
+            "input": "0.50",
+            "output": "2.50",
+            "cache_write": "0.625",
+            "cache_read": "0.05",
+        },
+    },
+    "claude-sonnet-5-5": {
+        "input": "2.00",
+        "output": "10.00",
+        "cache_write": "2.50",
+        "cache_read": "0.10",
+    },
+}
+
+
+def _usd(name: str, default: str) -> Decimal:
+    """The amount in the environment variable `name`; unset or blank means `default`."""
+    value = env.str(name, default="").strip() or default
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        amount = Decimal("NaN")
+    if not amount.is_finite():
+        raise ImproperlyConfigured(f"{name} must be a number of US dollars, such as 2 or 7.5")
+    return amount
+
+
+# Ops are mailed once for a day (Asia/Ho_Chi_Minh) whose estimated cost reaches this; 0 turns the
+# alert off.
+LLM_DAILY_SPEND_ALERT_USD = _usd("LLM_DAILY_SPEND_ALERT_USD", default="2")
+# LlmUsage rows older than this are deleted daily; 0 keeps them all.
+LLM_USAGE_RETENTION_DAYS = env.int("LLM_USAGE_RETENTION_DAYS", default=400)
 
 # Off: Sparktal assigns headhunters to jobs and the marketplace is closed (its URLs are 404).
 MARKETPLACE_ENABLED = env.bool("MARKETPLACE_ENABLED", default=False)
@@ -386,6 +449,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "LocationEnum": "apps.companies.models.Location.choices",
         "CvExportStatusEnum": "apps.exports.models.CvExportStatus.choices",
+        "CvParseReaderEnum": "apps.candidates.models.CvParseReader.choices",
         "JobStatusEnum": "apps.jobs.models.JobStatus.choices",
         "InterviewFormatEnum": "apps.hiring.models.InterviewFormat.choices",
         "VerdictEnum": "apps.hiring.models.Verdict.choices",

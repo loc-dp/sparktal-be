@@ -6,6 +6,7 @@ from typing import Any
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.db import models, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers, status
@@ -24,6 +25,7 @@ from apps.companies.serializers import (
 from apps.core.documents import validate_document
 from apps.core.errors import coded
 from apps.core.files import staged_file
+from apps.core.llm_retry import CEILING_PER_QUOTA
 from apps.hiring.queues import partner_counts
 from apps.hiring.serializers import QueueRowSerializer
 from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
@@ -736,11 +738,22 @@ class JdParseQuotaExceeded(APIException):
     default_code = "jd_parse_quota"
 
 
+def _jd_parses_in_window(company: Company) -> QuerySet[JdParse]:
+    """Parses anyone at the company started."""
+    return JdParse.objects.filter(company=company, created_at__gte=timezone.now() - JD_PARSE_WINDOW)
+
+
 def jd_parses_started(company: Company) -> int:
-    """Parses anyone at the company started in the window."""
-    return JdParse.objects.filter(
-        company=company, created_at__gte=timezone.now() - JD_PARSE_WINDOW
-    ).count()
+    """Parses charged to the company's quota: all in the window but the free failures."""
+    return _jd_parses_in_window(company).filter(infra_failure=False).count()
+
+
+def jd_quota_reached(company: Company) -> bool:
+    limit: int = settings.JD_PARSE_DAILY_LIMIT
+    return (
+        jd_parses_started(company) >= limit
+        or _jd_parses_in_window(company).count() >= limit * CEILING_PER_QUOTA
+    )
 
 
 class JdParseSerializer(serializers.ModelSerializer[JdParse]):
@@ -762,7 +775,7 @@ class JdParseCreateSerializer(serializers.Serializer[JdParse]):
         upload = validated_data["file"]
         company = self.context["company"]
         # Only saves a useless upload; the same check under the lock decides.
-        if jd_parses_started(company) >= settings.JD_PARSE_DAILY_LIMIT:
+        if jd_quota_reached(company):
             raise JdParseQuotaExceeded
         filename = upload.name or "jd.pdf"
         attempt = JdParse(company=company, uploaded_by=self.context["user"], filename=filename)
@@ -771,7 +784,7 @@ class JdParseCreateSerializer(serializers.Serializer[JdParse]):
                 transaction.on_commit(staged.keep)
                 # Lock the company so two uploads at once cannot both slip under the limit.
                 lock_company(company.pk)
-                if jd_parses_started(company) >= settings.JD_PARSE_DAILY_LIMIT:
+                if jd_quota_reached(company):
                     raise JdParseQuotaExceeded
                 attempt.file = staged.name
                 attempt.save(force_insert=True)

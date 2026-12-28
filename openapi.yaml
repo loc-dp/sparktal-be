@@ -6182,6 +6182,11 @@ components:
           readOnly: true
         fields:
           readOnly: true
+        reader:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/CvParseReaderEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         error:
           type: string
           readOnly: true
@@ -6204,6 +6209,7 @@ components:
       - filename
       - finished_at
       - id
+      - reader
       - status
     CvParseCreateRequest:
       type: object
@@ -6214,6 +6220,14 @@ components:
           writeOnly: true
       required:
       - file
+    CvParseReaderEnum:
+      enum:
+      - claude
+      - rules
+      type: string
+      description: |-
+        * `claude` - Claude
+        * `rules` - Rules
     CvText:
       type: object
       properties:

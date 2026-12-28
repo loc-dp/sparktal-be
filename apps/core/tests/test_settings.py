@@ -34,6 +34,7 @@ report = {
     "s3_backend": module.STORAGES["default"]["BACKEND"],
     "s3_options": module.STORAGES["default"].get("OPTIONS", {}),
     "s3_max_memory": module.AWS_S3_MAX_MEMORY_SIZE,
+    "spend_alert": repr(module.LLM_DAILY_SPEND_ALERT_USD),
 }
 print(json.dumps(report, default=str))
 """
@@ -139,3 +140,28 @@ def test_production_refuses_to_start_without_ops_email(env: dict[str, str]) -> N
 
     assert result.returncode != 0
     assert "SPARKTAL_OPS_EMAIL" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("env", "limit"),
+    [
+        ({}, "2"),
+        ({"LLM_DAILY_SPEND_ALERT_USD": " "}, "2"),
+        ({"LLM_DAILY_SPEND_ALERT_USD": "0"}, "0"),
+        ({"LLM_DAILY_SPEND_ALERT_USD": "7.5"}, "7.5"),
+    ],
+    ids=["unset", "blank", "off", "set"],
+)
+def test_the_spend_alert_limit_is_a_decimal(env: dict[str, str], limit: str) -> None:
+    result = load_settings("config.settings.base", env)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["spend_alert"] == f"Decimal('{limit}')"
+
+
+@pytest.mark.parametrize("value", ["two", "2,5", "NaN", "Infinity"])
+def test_a_spend_alert_limit_that_is_no_number_stops_the_start(value: str) -> None:
+    result = load_settings("config.settings.base", {"LLM_DAILY_SPEND_ALERT_USD": value})
+
+    assert result.returncode != 0
+    assert "ImproperlyConfigured: LLM_DAILY_SPEND_ALERT_USD must be a number" in result.stderr

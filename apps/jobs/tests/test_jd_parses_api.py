@@ -5,6 +5,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from celery.exceptions import Retry
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.utils import timezone
@@ -13,9 +14,14 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from apps.accounts.models import User
 from apps.companies.models import Company
+from apps.core.testing.claude import FakeClaude, api_error, reply
 from apps.core.testing.pdf import make_pdf
+from apps.jobs import jd_parsing
 from apps.jobs.models import JdParse, JdParseStatus
+from apps.jobs.serializers import jd_parses_started
+from apps.jobs.tasks import parse_jd, reap_stuck_jd_parses
 from apps.jobs.tests.factories import JdParseFactory
+from apps.jobs.tests.test_jd_parsing import parsed
 
 pytestmark = pytest.mark.django_db
 
@@ -190,3 +196,95 @@ def test_the_daily_limit_skips_day_old_parses_and_other_companies(
     response = client_for(company_ta).post(PARSES, {"file": jd_upload()}, format="multipart")
 
     assert response.status_code == 202
+
+
+def upload_and_read(
+    client: APIClient, monkeypatch: pytest.MonkeyPatch, *steps: Any
+) -> tuple[JdParse, FakeClaude]:
+    """Upload the JD, then run the task as a worker would, one attempt for each step."""
+    fake = FakeClaude(*steps)
+    monkeypatch.setattr(jd_parsing, "_client", lambda: fake)
+    body = client.post(PARSES, {"file": jd_upload()}, format="multipart").json()
+    last = len(steps) - 1
+    for retries in range(last):
+        with pytest.raises(Retry):
+            parse_jd.apply(args=[body["id"]], retries=retries)
+    parse_jd.apply(args=[body["id"]], retries=last)
+    return JdParse.objects.get(pk=body["id"]), fake
+
+
+def test_infrastructure_failures_do_not_count(
+    client_for: ClientFor,
+    company_ta: User,
+    company: Company,
+    jd_on: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jd_on.JD_PARSE_DAILY_LIMIT = 2
+    client = client_for(company_ta)
+    stuck = JdParseFactory(company=company, uploaded_by=company_ta, status=JdParseStatus.RUNNING)
+    JdParse.objects.filter(pk=stuck.pk).update(started_at=timezone.now() - timedelta(minutes=6))
+    assert jd_parses_started(company) == 1
+    reap_stuck_jd_parses()
+    assert jd_parses_started(company) == 0
+
+    outage = [api_error(529)] * 3
+    exhausted, _ = upload_and_read(client, monkeypatch, *outage)
+
+    assert (exhausted.status, exhausted.infra_failure) == (JdParseStatus.FAILED, True)
+    assert jd_parses_started(company) == 0
+    again = client.post(PARSES, {"file": jd_upload()}, format="multipart")
+    assert again.status_code == 202
+
+
+def test_a_refused_read_counts(
+    client_for: ClientFor,
+    company_ta: User,
+    company: Company,
+    jd_on: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jd_on.JD_PARSE_DAILY_LIMIT = 1
+    client = client_for(company_ta)
+
+    upload_and_read(client, monkeypatch, reply(stop_reason="refusal"))
+
+    assert jd_parses_started(company) == 1
+    again = client.post(PARSES, {"file": jd_upload()}, format="multipart")
+    assert again.status_code == 429
+
+
+def test_three_attempts_are_one_parse(
+    client_for: ClientFor,
+    company_ta: User,
+    company: Company,
+    jd_on: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    steps = (api_error(529), api_error(None), reply(parsed().model_dump()))
+
+    parse, fake = upload_and_read(client_for(company_ta), monkeypatch, *steps)
+
+    assert len(fake.calls) == 3
+    assert parse.status == JdParseStatus.DONE
+    assert jd_parses_started(company) == 1
+
+
+def test_free_failures_have_a_ceiling_of_twice_the_quota(
+    client_for: ClientFor, company_ta: User, company_admin: User, company: Company, jd_on: Any
+) -> None:
+    jd_on.JD_PARSE_DAILY_LIMIT = 2
+    failure = {"status": JdParseStatus.FAILED, "infra_failure": True}
+    JdParseFactory.create_batch(3, company=company, uploaded_by=company_admin, **failure)
+    old = JdParseFactory(company=company, uploaded_by=company_ta, **failure)
+    JdParse.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(hours=25))
+    JdParseFactory.create_batch(4, **failure)  # other companies'
+    client = client_for(company_ta)
+
+    fourth = client.post(PARSES, {"file": jd_upload()}, format="multipart")
+    JdParse.objects.filter(pk=fourth.json()["id"]).update(**failure)
+    fifth = client.post(PARSES, {"file": jd_upload()}, format="multipart")
+
+    assert (fourth.status_code, fifth.status_code) == (202, 429)
+    assert jd_parses_started(company) == 0
+    assert fifth.json()["code"] == "jd_parse_quota"

@@ -63,7 +63,7 @@ services:
       target: dev
     # Linux containers fork cleanly, so the default prefork pool works here —
     # unlike a worker started on the macOS host, which needs --pool=solo.
-    command: celery -A config worker -l info
+    command: celery -A config worker -l info -Q default,llm,celery
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.dev
       DJANGO_DEBUG: "True"
@@ -79,13 +79,13 @@ services:
       redis:
         condition: service_healthy
 
-  beat:
+  worker-io:
     build:
       context: .
       target: dev
-    # Fires CELERY_BEAT_SCHEDULE (the export and CV-parse purges); the worker runs them.
-    # The schedule state file stays out of the bind-mounted source tree.
-    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+    # Mail and socket pushes, with beat embedded (-B): it fires CELERY_BEAT_SCHEDULE and `worker`
+    # runs those tasks. The schedule state file stays out of the bind-mounted source tree.
+    command: celery -A config worker -l info -Q io -P threads --concurrency=4 -B --schedule /tmp/celerybeat-schedule
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.dev
       DJANGO_DEBUG: "True"
@@ -94,7 +94,10 @@ services:
       CACHE_URL: redis://redis:6379/1
     volumes:
       - .:/app
+      - media:/app/media
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
 

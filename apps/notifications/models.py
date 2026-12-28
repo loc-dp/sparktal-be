@@ -10,7 +10,10 @@ from apps.notifications.kinds import NotificationKind
 
 class Notification(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="notifications")
+    # No index of its own: `notifications_user_recent` starts with the user.
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="notifications", db_index=False
+    )
     kind = models.CharField(max_length=32, choices=NotificationKind.choices)
     payload = models.JSONField(default=dict, blank=True)
     # Names the event, so it is told once (or counted once, when collapsed). Empty: always new.

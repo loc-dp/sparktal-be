@@ -20,7 +20,7 @@ from apps.candidates.models import Application, Stage
 from apps.candidates.stages import waiting_new
 from apps.companies.access import membership_of
 from apps.hiring.cv import cv_kind
-from apps.hiring.duplicates import duplicate_owner
+from apps.hiring.duplicates import duplicate_owner, visible_first_jobs
 from apps.hiring.models import ApprovalRequest, ApprovalStatus, Interview, Placement
 from apps.hiring.placements import PlacementStatus, filter_by_status, guarantee_ends_on
 from apps.jobs.access import jobs_visible_to
@@ -190,7 +190,7 @@ def review_queue(user: User, job: Job | None = None, order: str = "oldest") -> l
     job_ids = {application.job_id for application in applications}
     since = _recruiter_since(recruiter_ids, membership.company_id)
     overall, per_job = _recruiter_stats(recruiter_ids, job_ids, jobs_visible_to(user))
-    visible_job_ids = set(jobs_visible_to(user).values_list("pk", flat=True))
+    visible_job_ids = visible_first_jobs(user, applications)
     return [
         {
             "id": application.pk,
@@ -281,16 +281,16 @@ def company_queue(user: User, today: date, job: Job | None = None) -> list[dict[
     if job is not None:
         jobs = jobs.filter(pk=job.pk)
     now = timezone.now()
-    visible_job_ids = set(jobs_visible_to(user).values_list("pk", flat=True))
     rows: list[dict[str, Any]] = []
 
-    new = (
+    new = list(
         new_applications(jobs)
         .select_related(
             "job", "candidate", "recruiter", "duplicate_of__recruiter", "duplicate_of__job"
         )
         .order_by("submitted_at", "id")[:QUEUE_CAP]
     )
+    visible_job_ids = visible_first_jobs(user, new)
     for application in new:
         kind = QueueKind.DUPLICATE if application.is_duplicate else QueueKind.NEW_CV
         owner = (

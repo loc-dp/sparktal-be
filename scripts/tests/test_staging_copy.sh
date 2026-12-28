@@ -220,8 +220,9 @@ run_copy
 expect_success
 expect_output "copy: done"
 expect_drops 1
-expect_order "pg_dump" "DROP DATABASE" "-d stg_db -q -v ON_ERROR_STOP=1" "scrub_staging" \
-  "up -d --no-build --force-recreate api worker beat"
+expect_order "pg_dump" "stop api worker worker-io" "DROP DATABASE" \
+  "-d stg_db -q -v ON_ERROR_STOP=1" "scrub_staging" \
+  "up -d --no-build --force-recreate api worker worker-io"
 expect_no_dump
 
 new_case "the scrub fails: staging's database is emptied"

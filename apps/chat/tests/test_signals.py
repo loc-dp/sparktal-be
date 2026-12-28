@@ -167,7 +167,7 @@ def _race(first: Callable[[], Any], second: Callable[[], Any]) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_ensure_candidate_channel_is_race_safe(monkeypatch: pytest.MonkeyPatch) -> None:
     """A stage change posts a system message while a user sends the first message."""
-    monkeypatch.setattr(discussion, "broadcast_message", lambda message: None)
+    monkeypatch.setattr(discussion, "queue_broadcast", lambda message: None)
     application: Application = ApplicationFactory()
     Channel.objects.filter(application=application).delete()  # as if no thread existed yet
     author = RecruiterProfileFactory().user

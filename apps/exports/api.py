@@ -1,7 +1,8 @@
 from typing import Any, cast
 
 from django.db import transaction
-from django.http import FileResponse, Http404
+from django.http import Http404, HttpResponse, HttpResponseRedirect
+from django.http.response import HttpResponseBase
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -16,11 +17,12 @@ from rest_framework.views import APIView
 from apps.accounts.models import User
 from apps.candidates.api import job_or_404
 from apps.core.errors import coded
-from apps.core.http import content_disposition
+from apps.core.http import content_disposition, file_response
 from apps.exports.constants import RATE_LIMIT_MAX, RATE_LIMIT_WINDOW
+from apps.exports.links import presigned_download_url
 from apps.exports.models import CvExport, CvExportStatus
 from apps.exports.serializers import CvExportCreateSerializer, CvExportSerializer
-from apps.exports.tasks import build_cv_export
+from apps.exports.tasks import build_cv_export, zip_filename
 from apps.exports.throttle import consume_export_quota
 from apps.jobs.access import can_view_job
 
@@ -100,22 +102,32 @@ class CvExportDetailView(RetrieveAPIView[CvExport]):
     )
 )
 class CvExportDownloadView(APIView):
-    def get(self, request: Request, pk: Any) -> FileResponse:
+    def get(self, request: Request, pk: Any) -> HttpResponseBase:
         export = export_or_404(request, pk)
         if export.status != CvExportStatus.DONE:
             raise ExportNotReady
-        if export.is_expired or not export.file:
+        stored_name = export.file.name
+        # A redirect cannot tell us the blob is gone, so look before sending the browser there.
+        if export.is_expired or not stored_name or not export.file.storage.exists(stored_name):
             raise ExportGone
-        try:
-            handle = export.file.open("rb")
-        except (FileNotFoundError, OSError) as exc:
-            raise ExportGone from exc
+
+        filename = zip_filename(export)
+        if request.method == "HEAD":  # nobody took the file, and a link is signed for GET only
+            head = HttpResponse(content_type="application/zip")
+            head["Content-Length"] = str(export.file.size)
+            head["Content-Disposition"] = content_disposition(filename)
+            return head
 
         CvExport.objects.filter(pk=export.pk).update(
             downloaded_at=timezone.now(), downloaded_by=cast(User, request.user)
         )
-        response = FileResponse(handle, content_type="application/zip")
-        stored_name = export.file.name or "cv-export.zip"
-        response["Content-Disposition"] = content_disposition(stored_name.split("/")[-1])
-        response["X-Content-Type-Options"] = "nosniff"
-        return response
+        url = presigned_download_url(export, filename)
+        if url is not None:
+            redirect = HttpResponseRedirect(url)
+            redirect["Cache-Control"] = "no-store"
+            return redirect
+        try:
+            handle = export.file.open("rb")
+        except (FileNotFoundError, OSError) as exc:
+            raise ExportGone from exc
+        return file_response(request, handle, filename=filename, content_type="application/zip")

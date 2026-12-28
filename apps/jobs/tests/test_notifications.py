@@ -7,12 +7,9 @@ from typing import Any
 import pytest
 from django.core.mail import EmailMultiAlternatives
 
+from apps.core.mail import send_safely
 from apps.jobs.models import ChangeKind, JobChangeRequest
-from apps.jobs.notifications import (
-    notify_admins_change_requested,
-    notify_admins_job_submitted,
-    send_safely,
-)
+from apps.jobs.notifications import notify_admins_change_requested, notify_admins_job_submitted
 from apps.jobs.tests.conftest import TeamWorld
 
 

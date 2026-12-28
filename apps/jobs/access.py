@@ -7,8 +7,10 @@ company's people. No other code decides visibility from a job's teams, a member'
 viewer rows.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
+from uuid import UUID
 
 from django.conf import settings
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -61,6 +63,18 @@ def jobs_visible_to(user: User | None) -> QuerySet[Job]:
         return jobs.filter(own | ~Q(status=JobStatus.DRAFT))
     listed = Exists(JobViewer.objects.filter(job=OuterRef("pk"), membership_id=membership.pk))
     return jobs.filter(own | (listed & ~Q(status__in=PRIVATE_STATUSES)))
+
+
+def visible_among(user: User | None, job_ids: Iterable[UUID]) -> set[UUID]:
+    """The ids in `job_ids` that pass `jobs_visible_to`, without reading every job `user` sees.
+
+    For a list that masks by job: pass the job of every row it will render, since an id left
+    out reads as hidden. No ids, no query.
+    """
+    ids = set(job_ids)
+    if not ids:
+        return set()
+    return set(jobs_visible_to(user).filter(pk__in=ids).values_list("pk", flat=True))
 
 
 def can_view_job(user: User | None, job: Job) -> bool:

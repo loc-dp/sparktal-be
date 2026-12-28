@@ -15,6 +15,7 @@ from django.utils import timezone
 from apps.accounts.models import User, UserKind
 from apps.recruiters import review
 from apps.recruiters.admin import RecruiterProfileAdmin
+from apps.recruiters.emails import send_review_result
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.tests.factories import RecruiterProfileFactory
 
@@ -213,6 +214,19 @@ def test_approval_mail_waits_for_the_commit(staff_user: User) -> None:
     _model_admin().approve_profiles(
         _admin_request(staff_user), RecruiterProfile.objects.filter(pk=profile.pk)
     )
+    assert mail.outbox == []
+
+
+@pytest.mark.parametrize("status", [RecruiterStatus.APPROVED, RecruiterStatus.REJECTED])
+def test_the_review_result_email_is_queued(status: RecruiterStatus) -> None:
+    profile = RecruiterProfileFactory(status=status, review_note="No track record.")
+
+    with mock.patch("apps.core.mail.send_email_task.apply_async") as publish:
+        send_review_result(profile)
+
+    assert [call.kwargs["kwargs"]["to"] for call in publish.call_args_list] == [
+        [profile.user.email]
+    ]
     assert mail.outbox == []
 
 

@@ -1,9 +1,13 @@
 from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
 
 from django.db.models import (
     Count,
     DateTimeField,
     Exists,
+    F,
+    FilteredRelation,
     IntegerField,
     Max,
     OuterRef,
@@ -92,7 +96,27 @@ def channel_audience(channel: Channel) -> list[User]:
     return audience
 
 
+def _unread(messages: QuerySet[Message], user: User, last_read: Coalesce | F) -> QuerySet[Message]:
+    """Those of `messages` that are news to `user`, who last read their thread at `last_read`:
+    the one statement of the rules, for both ways of counting below."""
+    # A system line (the "submitted" line, an interview summary) only counts once a person has
+    # written in the thread: those from before the first user message are the thread's backstory,
+    # not news. With no user message there is no such moment, so none of them counts.
+    first_written = (
+        Message.objects.filter(channel=OuterRef("channel"), kind=MessageKind.USER)
+        .order_by("created_at", "id")
+        .values("created_at")[:1]
+    )
+    return (
+        messages.filter(created_at__gt=last_read)
+        .filter(Q(author__isnull=True) | ~Q(author_id=user.pk))
+        .filter(Q(kind=MessageKind.USER) | Q(created_at__gt=Subquery(first_written)))
+        .order_by()
+    )
+
+
 def with_unread_count(queryset: QuerySet[Channel], user: User) -> QuerySet[Channel]:
+    """Annotate `unread_count`, row by row. For a whole list at once, `unread_messages`."""
     last_read = Coalesce(
         Subquery(
             ChannelRead.objects.filter(channel=OuterRef(OuterRef("pk")), user_id=user.pk).values(
@@ -101,21 +125,8 @@ def with_unread_count(queryset: QuerySet[Channel], user: User) -> QuerySet[Chann
         ),
         Value(EPOCH, output_field=DateTimeField()),
     )
-    # A system line (the "submitted" line, an interview summary) only counts once a person has
-    # written in the thread: those from before the first user message are the thread's backstory,
-    # not news. With no user message there is no such moment, so none of them counts.
-    first_written = (
-        Message.objects.filter(channel=OuterRef(OuterRef("pk")), kind=MessageKind.USER)
-        .order_by("created_at", "id")
-        .values("created_at")[:1]
-    )
     unread = (
-        Message.objects.filter(channel=OuterRef("pk"), created_at__gt=last_read)
-        .filter(Q(author__isnull=True) | ~Q(author_id=user.pk))
-        .filter(
-            Q(kind=MessageKind.USER) | Q(created_at__gt=Subquery(first_written)),
-        )
-        .order_by()
+        _unread(Message.objects.filter(channel=OuterRef("pk")), user, last_read)
         .values("channel")
         .annotate(total=Count("pk"))
         .values("total")
@@ -123,6 +134,26 @@ def with_unread_count(queryset: QuerySet[Channel], user: User) -> QuerySet[Chann
     return queryset.annotate(
         unread_count=Coalesce(Subquery(unread, output_field=IntegerField()), Value(0))
     )
+
+
+def unread_messages(channels: QuerySet[Any, Any] | list[UUID], user: User) -> QuerySet[Message]:
+    """The unread messages of `channels` for `user`, as one query: count it, or group it by
+    `channel_id`. It does not check that `user` may see `channels`."""
+    messages = (
+        Message.objects.filter(channel__in=channels)
+        # At most one row: a user has one read marker per thread.
+        .annotate(
+            marker=FilteredRelation("channel__reads", condition=Q(channel__reads__user=user.pk))
+        )
+        # Named before it is filtered on: an `F()` into `marker` written inside `filter()` makes
+        # the join an inner one, which drops every thread the user never opened.
+        .alias(
+            last_read=Coalesce(
+                F("marker__last_read_at"), Value(EPOCH, output_field=DateTimeField())
+            )
+        )
+    )
+    return _unread(messages, user, F("last_read"))
 
 
 def with_counterpart_read(queryset: QuerySet[Channel], user: User) -> QuerySet[Channel]:

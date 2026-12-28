@@ -23,6 +23,7 @@ from apps.companies.serializers import (
 )
 from apps.core.documents import validate_document
 from apps.core.errors import coded
+from apps.core.files import staged_file
 from apps.hiring.queues import partner_counts
 from apps.hiring.serializers import QueueRowSerializer
 from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
@@ -760,17 +761,22 @@ class JdParseCreateSerializer(serializers.Serializer[JdParse]):
     def create(self, validated_data: dict[str, Any]) -> JdParse:
         upload = validated_data["file"]
         company = self.context["company"]
-        with transaction.atomic():
-            # Lock the company so two uploads at once cannot both slip under the limit.
-            lock_company(company.pk)
-            if jd_parses_started(company) >= settings.JD_PARSE_DAILY_LIMIT:
-                raise JdParseQuotaExceeded
-            return JdParse.objects.create(
-                company=company,
-                uploaded_by=self.context["user"],
-                file=upload,
-                filename=upload.name or "jd.pdf",
-            )
+        # Only saves a useless upload; the same check under the lock decides.
+        if jd_parses_started(company) >= settings.JD_PARSE_DAILY_LIMIT:
+            raise JdParseQuotaExceeded
+        filename = upload.name or "jd.pdf"
+        attempt = JdParse(company=company, uploaded_by=self.context["user"], filename=filename)
+        with staged_file(attempt, "file", filename, upload) as staged:
+            with transaction.atomic():
+                transaction.on_commit(staged.keep)
+                # Lock the company so two uploads at once cannot both slip under the limit.
+                lock_company(company.pk)
+                if jd_parses_started(company) >= settings.JD_PARSE_DAILY_LIMIT:
+                    raise JdParseQuotaExceeded
+                attempt.file = staged.name
+                attempt.save(force_insert=True)
+            staged.keep()
+        return attempt
 
 
 class JdParseAvailabilitySerializer(serializers.Serializer[dict[str, bool]]):

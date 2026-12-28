@@ -25,6 +25,7 @@ from apps.candidates.models import Application, Stage
 from apps.candidates.serializers import CompanyPoolEntrySerializer
 from apps.companies.access import NO_COMPANY, membership_of
 from apps.core.pagination import DefaultPagination
+from apps.core.search import matches
 from apps.jobs.access import jobs_visible_to
 
 
@@ -66,8 +67,7 @@ def matching(applications: QuerySet[Application], params: Any) -> QuerySet[Appli
     search = (params.get("search") or "").strip()
     if search:
         applications = applications.filter(
-            Q(candidate__full_name__icontains=search)
-            | Q(candidate__current_title__icontains=search)
+            matches(search, "candidate__full_name", "candidate__current_title")
         )
     return applications
 

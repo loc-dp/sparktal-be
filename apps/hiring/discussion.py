@@ -6,7 +6,7 @@ from django.db import transaction
 
 from apps.accounts.models import User
 from apps.candidates.models import Application
-from apps.chat.events import broadcast_message
+from apps.chat.events import queue_broadcast
 from apps.chat.mentions import announce
 from apps.chat.models import Message, MessageKind
 from apps.chat.signals import ensure_candidate_channel
@@ -32,7 +32,7 @@ def post_message(
             message._client_id = client_id  # type: ignore[attr-defined]
         if mentions:
             message.mentions.set(mentions)
-        transaction.on_commit(lambda: broadcast_message(message), robust=True)
+        transaction.on_commit(lambda: queue_broadcast(message), robust=True)
         if kind == MessageKind.USER and author is not None:
             announce(message, channel)
     return message

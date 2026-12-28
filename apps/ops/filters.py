@@ -1,11 +1,12 @@
 from typing import Any
 
-from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, QuerySet
 from django.http import QueryDict
 from django.utils import timezone
 from django_filters import rest_framework as filters
 
 from apps.companies.models import Company
+from apps.core.search import matches
 from apps.hiring.models import Placement
 from apps.hiring.placements import PayoutStatus, filter_by_payout
 from apps.jobs.models import Job, JobAssignment, JobStatus
@@ -44,7 +45,7 @@ class OpsJobFilterSet(filters.FilterSet):
         term = (value or "").strip()
         if not term:
             return queryset
-        return queryset.filter(Q(title__icontains=term) | Q(company__name__icontains=term))
+        return queryset.filter(matches(term, "title", "company__name"))
 
     def filter_unstaffed(self, queryset: QuerySet[Job], name: str, value: bool) -> QuerySet[Job]:
         """Whether anyone works the job now: an assignment they have not left."""
@@ -72,7 +73,7 @@ class OpsCompanyFilterSet(filters.FilterSet):
         self, queryset: QuerySet[Company], name: str, value: str
     ) -> QuerySet[Company]:
         term = (value or "").strip()
-        return queryset.filter(name__icontains=term) if term else queryset
+        return queryset.filter(matches(term, "name")) if term else queryset
 
 
 class OpsRecruiterFilterSet(filters.FilterSet):
@@ -96,11 +97,7 @@ class OpsRecruiterFilterSet(filters.FilterSet):
         term = (value or "").strip()
         if not term:
             return queryset
-        return queryset.filter(
-            Q(nickname__icontains=term)
-            | Q(user__full_name__icontains=term)
-            | Q(user__email__icontains=term)
-        )
+        return queryset.filter(matches(term, "nickname", "user__full_name", "user__email"))
 
     def filter_queryset(self, queryset: QuerySet[RecruiterProfile]) -> QuerySet[RecruiterProfile]:
         """The review queue is oldest first; every other list reads by nickname (the recruiter
@@ -140,8 +137,11 @@ class OpsPlacementFilterSet(filters.FilterSet):
         if not term:
             return queryset
         return queryset.filter(
-            Q(application__candidate__full_name__icontains=term)
-            | Q(application__job__title__icontains=term)
-            | Q(application__job__company__name__icontains=term)
-            | Q(application__recruiter__nickname__icontains=term)
+            matches(
+                term,
+                "application__candidate__full_name",
+                "application__job__title",
+                "application__job__company__name",
+                "application__recruiter__nickname",
+            )
         )

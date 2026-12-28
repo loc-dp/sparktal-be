@@ -2,10 +2,10 @@ import uuid
 from typing import Any, ClassVar
 
 from django.contrib.postgres.fields import ArrayField
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.db import models
-from django.db.models import Index, Q, Value
+from django.db.models import F, Index, Q, Value
 from django.utils import timezone
 from phonenumber_field.modelfields import PhoneNumberField
 from simple_history.models import HistoricalRecords
@@ -14,6 +14,7 @@ from apps.accounts.models import User
 from apps.candidates.duplicates import identity_hashes, normalise_name
 from apps.candidates.parsing import MAX_YEARS
 from apps.companies.models import Location
+from apps.core.search import Fold
 from apps.jobs.models import Job
 from apps.recruiters.models import RecruiterProfile
 
@@ -75,7 +76,14 @@ class Candidate(models.Model):
     class Meta:
         ordering = ("full_name",)
         indexes: ClassVar[list[Index] | tuple[Index, ...]] = [
-            GinIndex(fields=["search_vector"], name="candidate_search_gin")
+            GinIndex(fields=["search_vector"], name="candidate_search_gin"),
+            GinIndex(
+                OpClass(Fold(F("full_name")), name="gin_trgm_ops"), name="cand_name_fold_trgm"
+            ),
+            GinIndex(
+                OpClass(Fold(F("current_title")), name="gin_trgm_ops"), name="cand_title_fold_trgm"
+            ),
+            GinIndex(fields=["skills"], name="candidate_skills_gin"),
         ]
         # The serializer says why; these stop admin, shell and imports from storing nonsense.
         constraints = (

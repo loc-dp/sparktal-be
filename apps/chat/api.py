@@ -2,8 +2,9 @@ from datetime import datetime
 from typing import Any, cast
 
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, QuerySet
-from django.http import FileResponse, Http404
+from django.db.models import Count, Prefetch, QuerySet
+from django.http import Http404
+from django.http.response import HttpResponseBase
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -18,15 +19,18 @@ from apps.chat.access import (
     can_access_channel,
     channels_listed_for,
     channels_visible_to,
+    unread_messages,
     with_counterpart_read,
     with_unread_count,
 )
-from apps.chat.events import broadcast_message
+from apps.chat.events import queue_broadcast
 from apps.chat.mentions import announce, mentionable
-from apps.chat.models import Channel, ChannelRead, Message, MessageKind
+from apps.chat.models import LAST_ACTIVITY, Channel, ChannelRead, Message, MessageKind
+from apps.chat.pagination import ChannelCursorPagination
 from apps.chat.serializers import (
     LATEST_MESSAGE,
     ChannelSerializer,
+    ChatUnreadCountSerializer,
     MentionableSerializer,
     MessageCreateSerializer,
     MessagePageSerializer,
@@ -34,7 +38,7 @@ from apps.chat.serializers import (
     ReadResultSerializer,
     ReadSerializer,
 )
-from apps.core.http import content_disposition
+from apps.core.http import file_response
 from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.discussion import post_system_message
 
@@ -51,6 +55,27 @@ def get_channel_or_404(request: Request, pk: Any) -> Channel:
     if channel is None or not can_access_channel(cast(User, request.user), channel):
         raise Http404
     return channel
+
+
+CHANNEL_PAGE_PARAMETERS = [
+    OpenApiParameter(
+        "cursor",
+        str,
+        description=(
+            "From the `next` or `previous` link of a page. With this or `page_size`, the answer "
+            "is one page, `{next, previous, results}`, newest activity first, not the bare array."
+        ),
+    ),
+    OpenApiParameter(
+        "page_size",
+        int,
+        description=(
+            f"Threads per page, 1–{ChannelCursorPagination.max_page_size}, default "
+            f"{ChannelCursorPagination.page_size}. With this or `cursor`, the answer is one page, "
+            "`{next, previous, results}`, newest activity first, not the bare array."
+        ),
+    ),
+]
 
 
 MESSAGE_PAGE_PARAMETERS = [
@@ -105,24 +130,48 @@ def message_page(request: Request, channel: Channel) -> dict[str, Any]:
     }
 
 
-def channel_rows(queryset: QuerySet[Channel], user: User) -> QuerySet[Channel]:
+def channel_rows(
+    queryset: QuerySet[Channel], user: User, count_unread: bool = True
+) -> QuerySet[Channel]:
     """What a `ChannelSerializer` row needs: the unread count, the related rows and the newest
     message of each channel, all in bulk. The list and the single-thread view share it, so a
-    thread counts the same wherever it shows."""
+    thread counts the same wherever it shows. `count_unread=False` leaves the count for the
+    caller to set, under the same rules (`unread_messages`)."""
     newest = Message.objects.select_related("author", "author__recruiter").order_by(
         "-created_at", "-id"
     )
+    if count_unread:
+        queryset = with_unread_count(queryset, user)
     return (
-        with_counterpart_read(with_unread_count(queryset, user), user)
+        with_counterpart_read(queryset, user)
         .select_related(*CHANNEL_QS_HINTS)
         .prefetch_related(Prefetch("messages", queryset=newest[:1], to_attr=LATEST_MESSAGE))
     )
+
+
+def channel_page(request: Request, channels: QuerySet[Channel]) -> Response:
+    """One cursor page of `channels`. Unread is counted for the page's threads in one query
+    afterwards, not row by row for every thread the cursor passes over."""
+    user = cast(User, request.user)
+    paginator = ChannelCursorPagination()
+    rows = channel_rows(channels, user, count_unread=False).annotate(sort_at=LAST_ACTIVITY)
+    page = paginator.paginate_queryset(rows, request) or []
+    totals = dict(
+        unread_messages([channel.pk for channel in page], user)
+        .values_list("channel_id")
+        .annotate(total=Count("pk"))
+    )
+    for channel in page:
+        cast(Any, channel).unread_count = totals.get(channel.pk, 0)
+    serializer = ChannelSerializer(page, many=True, context={"request": request})
+    return paginator.get_paginated_response(serializer.data)
 
 
 @extend_schema_view(
     get=extend_schema(
         tags=["chat"],
         operation_id="chat_channels_list",
+        parameters=CHANNEL_PAGE_PARAMETERS,
         responses=ChannelSerializer(many=True),
     )
 )
@@ -132,8 +181,27 @@ class ChannelListView(APIView):
 
     def get(self, request: Request) -> Response:
         user = cast(User, request.user)
-        queryset = channel_rows(channels_listed_for(user), user)
+        channels = channels_listed_for(user)
+        if "cursor" in request.query_params or "page_size" in request.query_params:
+            return channel_page(request, channels)
+        queryset = channel_rows(channels, user)
         return Response(ChannelSerializer(queryset, many=True, context={"request": request}).data)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["chat"],
+        operation_id="chat_unread_count_retrieve",
+        responses=ChatUnreadCountSerializer,
+    )
+)
+class UnreadCountView(APIView):
+    """The caller's unread messages, summed over the threads their chat list holds."""
+
+    def get(self, request: Request) -> Response:
+        user = cast(User, request.user)
+        channels = channels_listed_for(user).values("pk")
+        return Response({"unread": unread_messages(channels, user).count()})
 
 
 @extend_schema_view(
@@ -199,8 +267,7 @@ class ChannelMessagesView(WriteScopedThrottleMixin, APIView):
             message = serializer.save()
             if client_id:
                 message._client_id = client_id  # type: ignore[attr-defined]
-            # The message reaches the sockets before the notification about it does.
-            transaction.on_commit(lambda: broadcast_message(message), robust=True)
+            transaction.on_commit(lambda: queue_broadcast(message), robust=True)
             announce(message, channel)
         return Response(
             MessageSerializer(message, context={"request": request}).data,
@@ -275,7 +342,7 @@ class ChannelReadView(APIView):
     )
 )
 class MessageAttachmentView(APIView):
-    def get(self, request: Request, pk: Any) -> FileResponse:
+    def get(self, request: Request, pk: Any) -> HttpResponseBase:
         message = (
             Message.objects.filter(pk=pk)
             .select_related("channel", "channel__job", "channel__recruiter")
@@ -289,9 +356,9 @@ class MessageAttachmentView(APIView):
             handle = message.attachment.open("rb")
         except (FileNotFoundError, OSError) as error:
             raise Http404 from error
-        response = FileResponse(handle, content_type="application/octet-stream")
-        response["Content-Disposition"] = content_disposition(
-            message.attachment_name or "attachment"
+        return file_response(
+            request,
+            handle,
+            filename=message.attachment_name or "attachment",
+            content_type="application/octet-stream",
         )
-        response["X-Content-Type-Options"] = "nosniff"
-        return response

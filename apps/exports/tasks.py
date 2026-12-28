@@ -8,16 +8,22 @@ from zoneinfo import ZoneInfo
 
 from celery import shared_task
 from django.core.files import File
+from django.db import transaction
+from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.candidates.models import Application, Stage
-from apps.exports.constants import EXPORT_TTL, MAX_EXPORT_FILES
+from apps.core.files import staged_file
+from apps.exports.constants import EXPORT_STALE_AFTER, EXPORT_TTL, MAX_EXPORT_FILES
 from apps.exports.models import CvExport, CvExportStatus
 from apps.exports.naming import unique_entry_names
 
 logger = logging.getLogger(__name__)
 
+# Stored on a reaped export. The frontend translates it by this exact text.
+DID_NOT_FINISH = "The export did not finish. Please try again."
 MANIFEST_NAME = "candidates.csv"
 MANIFEST_HEADER = [
     "No.",
@@ -99,7 +105,7 @@ def zip_filename(export: CvExport) -> str:
 @shared_task(name="exports.build_cv_export")
 def build_cv_export(export_id: str) -> str:
     claimed = CvExport.objects.filter(pk=export_id, status=CvExportStatus.QUEUED).update(
-        status=CvExportStatus.RUNNING
+        status=CvExportStatus.RUNNING, started_at=timezone.now()
     )
     if not claimed:
         existing = CvExport.objects.filter(pk=export_id).values_list("status", flat=True).first()
@@ -113,43 +119,75 @@ def build_cv_export(export_id: str) -> str:
         applications = applications_for(export)
         if not applications:
             export.mark_failed("There are no applicants to export for this job.")
-            return export.status
-
-        names = unique_entry_names(applications)
-        with tempfile.NamedTemporaryFile(suffix=".zip") as tmp:
-            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                for application, name in zip(applications, names, strict=True):
-                    copy_cv_into(archive, application, name)
-                archive.writestr(MANIFEST_NAME, manifest_csv(applications, names))
-            tmp.flush()
-            tmp.seek(0)
-            export.file.save(zip_filename(export), File(tmp), save=False)
-
-        export.mark_done(file_count=len(applications))
+        else:
+            names = unique_entry_names(applications)
+            with tempfile.NamedTemporaryFile(suffix=".zip") as tmp:
+                with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                    for application, name in zip(applications, names, strict=True):
+                        copy_cv_into(archive, application, name)
+                    archive.writestr(MANIFEST_NAME, manifest_csv(applications, names))
+                tmp.flush()
+                tmp.seek(0)
+                # The ZIP stays only if the row takes it.
+                with staged_file(export, "file", zip_filename(export), File(tmp)) as staged:
+                    export.file = staged.name
+                    if export.mark_done(file_count=len(applications)):
+                        staged.keep()
+                    else:
+                        logger.warning(
+                            "CV export %s was given up or deleted while being built", export_id
+                        )
     except MissingCvError as exc:
         export.mark_failed(str(exc))
     except Exception as exc:
         logger.exception("CV export %s failed", export_id)
-        if export.file:
-            export.file.delete(save=False)
         export.mark_failed(f"The export could not be built ({exc.__class__.__name__}).")
-    return export.status
+    # Read back: the reaper may have settled the row while it was being built.
+    return CvExport.objects.filter(pk=export_id).values_list("status", flat=True).first() or ""
+
+
+@shared_task(name="exports.fail_stale_cv_exports")
+def fail_stale_cv_exports() -> int:
+    """Fail the exports left RUNNING by a worker that died or hit its time limit. One conditional
+    update, so an export that finishes at the same moment keeps its own result."""
+    now = timezone.now()
+    return (
+        CvExport.objects.alias(claimed_at=Coalesce("started_at", "created_at"))
+        .filter(status=CvExportStatus.RUNNING, claimed_at__lt=now - EXPORT_STALE_AFTER)
+        .update(
+            status=CvExportStatus.FAILED,
+            error=DID_NOT_FINISH,
+            finished_at=now,
+            # So the hourly purge removes the row a day later, as it removed one left running.
+            expires_at=now + EXPORT_TTL,
+        )
+    )
 
 
 @shared_task(name="exports.purge_expired_cv_exports")
 def purge_expired_cv_exports() -> int:
     """Delete expired exports and stale queued/running rows with their blobs."""
     now = timezone.now()
-    removed = 0
-    stale = CvExport.objects.filter(expires_at__lt=now) | CvExport.objects.filter(
-        status__in=[CvExportStatus.QUEUED, CvExportStatus.RUNNING],
-        created_at__lt=now - EXPORT_TTL,
+    day_ago = now - EXPORT_TTL
+    stale = CvExport.objects.filter(
+        Q(expires_at__lt=now)
+        | Q(
+            status__in=[CvExportStatus.QUEUED, CvExportStatus.RUNNING],
+            created_at__lt=day_ago,
+        )
+        # Older code failed an export without `expires_at`.
+        | Q(status=CvExportStatus.FAILED, finished_at__lt=day_ago)
     )
-    for export in stale.distinct().iterator():
-        file_name = export.file.name if export.file else ""
-        storage = export.file.storage if file_name else None
-        export.delete()
-        if storage is not None and file_name:
+    removed = 0
+    for pk in list(stale.values_list("pk", flat=True)):
+        with transaction.atomic():
+            # Read again under a lock: a build may have finished since, and its ZIP is new.
+            export = stale.select_for_update().filter(pk=pk).first()
+            if export is None:
+                continue
+            storage, file_name = export.file.storage, export.file.name
+            export.delete()
+        if file_name:
             storage.delete(file_name)
         removed += 1
     return removed

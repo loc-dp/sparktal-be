@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -35,6 +36,8 @@ class CvExport(models.Model):
     file_count = models.PositiveIntegerField(default=0)
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # When a worker claimed it. Empty: still queued, or claimed by code from before this field.
+    started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     downloaded_at = models.DateTimeField(null=True, blank=True)
@@ -55,18 +58,38 @@ class CvExport(models.Model):
 
     def mark_running(self) -> None:
         self.status = CvExportStatus.RUNNING
-        self.save(update_fields=["status"])
+        self.started_at = timezone.now()
+        self.save(update_fields=["status", "started_at"])
 
-    def mark_done(self, *, file_count: int) -> None:
+    def mark_done(self, *, file_count: int) -> bool:
         now = timezone.now()
-        self.status = CvExportStatus.DONE
-        self.file_count = file_count
-        self.finished_at = now
-        self.expires_at = now + EXPORT_TTL
-        self.save(update_fields=["status", "file_count", "finished_at", "expires_at", "file"])
+        return self._finish(
+            status=CvExportStatus.DONE,
+            file=self.file.name,
+            file_count=file_count,
+            finished_at=now,
+            expires_at=now + EXPORT_TTL,
+        )
 
-    def mark_failed(self, error: str) -> None:
-        self.status = CvExportStatus.FAILED
-        self.error = error
-        self.finished_at = timezone.now()
-        self.save(update_fields=["status", "error", "finished_at"])
+    def mark_failed(self, error: str) -> bool:
+        now = timezone.now()
+        return self._finish(
+            status=CvExportStatus.FAILED,
+            error=error,
+            finished_at=now,
+            expires_at=now + EXPORT_TTL,  # so the purge finds the row
+        )
+
+    def _finish(self, **outcome: Any) -> bool:
+        """Write `outcome` unless the row already has one, or is gone, and say whether it was
+        written. The first to finish wins: a build that ends after the reaper gave it up changes
+        nothing."""
+        written = bool(
+            CvExport.objects.filter(
+                pk=self.pk, status__in=[CvExportStatus.QUEUED, CvExportStatus.RUNNING]
+            ).update(**outcome)
+        )
+        if written:
+            for name, value in outcome.items():
+                setattr(self, name, value)
+        return written

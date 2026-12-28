@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Replace the STAGING database with a scrubbed copy of production, on the VPS. Production is only
-# read (pg_dump). Staging's API, worker and beat are stopped while the copy is restored, then the
+# read (pg_dump). Staging's API and workers are stopped while the copy is restored, then the
 # migrations of the code staging runs are applied, `manage.py scrub_staging` rewrites every
 # personal field, and only then do the services start again: staging never serves raw prod data.
 # A failure between the restore and the end of the scrub drops staging's database and recreates
@@ -84,7 +84,7 @@ prod exec -T postgres pg_dump -U "$(getv "$PROD" POSTGRES_USER)" -d "$(getv "$PR
 [ -s "$DUMP" ] || die "empty dump"
 
 echo "copy: restoring into staging"
-stg stop api worker beat
+stg stop api worker worker-io
 stg up -d postgres redis
 for _ in $(seq 1 30); do stg exec -T postgres pg_isready -U "$U" -q < /dev/null && break; sleep 2; done
 recreate_db
@@ -123,6 +123,6 @@ print(f"copy: {n} files")
 ' < /dev/null
 
 echo "copy: starting staging"
-stg up -d --no-build --force-recreate api worker beat
+stg up -d --no-build --force-recreate api worker worker-io
 echo "copy: done ($(du -h "$DUMP" | cut -f1) dump)"
 REMOTE

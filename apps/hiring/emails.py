@@ -10,8 +10,9 @@ from django.conf import settings
 
 from apps.candidates.models import Application
 from apps.core.emails import build_email
+from apps.core.mail import format_vnd, send_email_async
 from apps.hiring.models import LeaveReason, Placement, PlacementOutcome
-from apps.jobs.notifications import _vnd, ops_job_url, send_safely
+from apps.jobs.notifications import ops_job_url
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def notify_recruiter_outcome(placement: Placement) -> None:
     except Exception:
         logger.exception("Could not prepare the placement ended email for %s", placement.pk)
         return
-    send_safely(message)
+    send_email_async(message)
 
 
 def notify_recruiter_paid(placement: Placement) -> None:
@@ -60,7 +61,7 @@ def notify_recruiter_paid(placement: Placement) -> None:
             "candidate_name": application.candidate.full_name,
             "job_title": application.job.title,
             "company_name": application.job.company.name,
-            "amount": _vnd(placement.paid_amount),
+            "amount": format_vnd(placement.paid_amount),
             "paid_at": placement.paid_at,
             "note": placement.payout_note,
             "earnings_url": _earnings_url(),
@@ -69,7 +70,7 @@ def notify_recruiter_paid(placement: Placement) -> None:
     except Exception:
         logger.exception("Could not prepare the placement paid email for %s", placement.pk)
         return
-    send_safely(message)
+    send_email_async(message)
 
 
 def notify_ops_duplicate_review(application: Application) -> None:
@@ -92,4 +93,4 @@ def notify_ops_duplicate_review(application: Application) -> None:
     except Exception:
         logger.exception("Could not prepare the duplicate review email for %s", application.pk)
         return
-    send_safely(message)
+    send_email_async(message)

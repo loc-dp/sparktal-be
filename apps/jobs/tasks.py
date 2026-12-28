@@ -3,12 +3,15 @@ from datetime import timedelta
 from pathlib import Path
 
 from celery import shared_task
+from django.conf import settings
 from django.utils import timezone
 
+from apps.companies.models import Company
 from apps.core.documents import ClaudeRead, extract_text
+from apps.core.purge import delete_in_batches, purge_deadline
 from apps.jobs.jd_fields import OfficeRef, has_content, normalize_jd
 from apps.jobs.jd_parsing import llm_extract
-from apps.jobs.models import JdParse, JdParseStatus
+from apps.jobs.models import JdParse, JdParseStatus, Job
 
 logger = logging.getLogger(__name__)
 UNREADABLE = "We couldn't read that job description. Fill the form in yourself."
@@ -74,3 +77,15 @@ def purge_stale_jd_parses() -> int:
             storage.delete(file_name)
         removed += 1
     return removed
+
+
+@shared_task(name="jobs.purge_old_history")
+def purge_old_history() -> int:
+    """Delete job and company history rows older than HISTORY_RETENTION_DAYS. Application history
+    is the stage timeline the product shows, and is never purged."""
+    before = timezone.now() - timedelta(days=settings.HISTORY_RETENTION_DAYS)
+    deadline = purge_deadline()
+    return sum(
+        delete_in_batches(history.filter(history_date__lt=before), deadline=deadline)
+        for history in (Job.history, Company.history)
+    )

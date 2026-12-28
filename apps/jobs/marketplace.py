@@ -7,6 +7,7 @@ from django_filters import rest_framework as filters
 
 from apps.candidates.models import Stage
 from apps.companies.models import Location
+from apps.core.search import matches
 from apps.jobs.access import live_jobs
 from apps.jobs.models import Job, JobAssignment, JobFunction, WorkModel
 
@@ -111,4 +112,4 @@ class MarketplaceFilterSet(filters.FilterSet):  # type: ignore[misc]
                 ArrayToString("skills", Value(" ")),
                 output_field=TextField(),
             )
-        ).filter(haystack__icontains=term)
+        ).filter(matches(term, "haystack"))

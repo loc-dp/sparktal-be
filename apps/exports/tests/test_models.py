@@ -43,6 +43,10 @@ def test_mark_failed_stores_a_readable_error(job: Job) -> None:
     assert export.status == CvExportStatus.FAILED
     assert "Nguyễn Thị Hằng" in export.error
     assert export.finished_at is not None
+    # Without an expiry the purge would never see the row.
+    assert export.expires_at == export.finished_at + EXPORT_TTL
+    export.refresh_from_db()
+    assert export.expires_at == export.finished_at + EXPORT_TTL
 
 
 def test_is_expired_flips_after_expires_at(job: Job) -> None:

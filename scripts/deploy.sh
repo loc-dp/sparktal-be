@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the API, worker and beat to the VPS: build the image here on the Mac, ship it over SSH,
+# Deploy the API and the two workers to the VPS: build the image here on the Mac, ship it over SSH,
 # check it there (and dump the database when migrations are pending), then swap the containers
 # (the one-shot migrate service runs first). The 4GB VPS never builds.
 #
@@ -7,6 +7,9 @@
 #   scripts/deploy.sh <commit>    deploy that commit
 #   scripts/deploy.sh rollback    put back the image that ran before the last deploy, and its
 #                                 compose files; migrations stay applied
+#
+# <commit> may be from before the queue split (no worker-io in its compose.prod.yaml). The swap then
+# removes worker-io, with the beat inside it, and starts `beat` again. Migrations stay applied.
 #
 # A failed swap rolls back by itself, unless the API was not running when the deploy began: the owner
 # stops it before a release whose schema the old code cannot run on, and an earlier attempt may have
@@ -137,6 +140,27 @@ git reset -q --keep "$2"
 REMOTE
 }
 
+# compose.vps.yaml lives only on the VPS and wins over compose.prod.yaml: a `command:` left in it
+# for worker drops -Q, so the new queues would have no consumer, one for worker-io drops beat or the
+# restart guard, and a block for a service the release does not have (`beat`, or worker-io before
+# the split) stops compose from reading the project. A release that has worker-io ($split) must have
+# both commands, and is refused with any worker-io block in the override: going back to a release
+# from before the split would then fail. Not part of swap(), where it would also stop the automatic
+# rollback. Exit status: 3 for such a command, 4 for such a block, 255 when ssh got no answer,
+# anything else when compose could not read the project.
+check_split_workers() {
+  remote "$split" <<'REMOTE'
+config=$(compose config) || exit 2
+[ "$2" = yes ] || exit 0
+if [ -f compose.vps.yaml ] \
+  && grep -qE '^([^#]*[^[:alnum:]_#-])?worker-io[^[:alnum:]_:-]*:([[:space:]]|$)' compose.vps.yaml; then
+  exit 4
+fi
+grep -q 'default,llm' <<< "$config" || exit 3
+grep -q -e "exec celery -A config worker -l info -Q io -P threads --concurrency=[0-9]* -B " <<< "$config" || exit 3
+REMOTE
+}
+
 # Prints the commit $PREVIOUS was built from, its revision label. Prints nothing when there is no
 # such image, it has no label, or the label is not a commit of this repository. Fails when Docker
 # cannot answer: `image ls`, unlike `image inspect`, tells that apart from a missing image.
@@ -179,7 +203,9 @@ REMOTE
 }
 
 # Start whatever $IMAGE is now and wait until every service runs and passes its health check, if it
-# has one. The worker's first check comes only after 60 seconds.
+# has one. The worker's first check comes only after 60 seconds. --remove-orphans, here and so in
+# every rollback, takes away the service the other side of the queue split had (`beat`, or
+# worker-io with its beat): two beats must never run.
 swap() {
   remote <<'REMOTE'
 if ! compose up -d --no-build --remove-orphans; then
@@ -289,6 +315,11 @@ cd "$(git rev-parse --show-toplevel)"
 sha=$(git rev-parse --verify "${1:-HEAD}^{commit}")
 git fetch -q origin main
 git merge-base --is-ancestor "$sha" origin/main || die "$sha is not on origin/main, push it first"
+# Whether this release has the split workers: going back to one that does not must not be refused.
+# Read from the commit, not from the rendered project, so compose.vps.yaml cannot switch it off.
+compose_file=$(git show "$sha:compose.prod.yaml") || die "could not read compose.prod.yaml of $sha"
+split=no
+if grep -q '^  worker-io:' <<< "$compose_file"; then split=yes; fi
 docker info > /dev/null 2>&1 || die "Docker is not running"
 
 echo "deploy: building ${sha:0:7} for linux/amd64"
@@ -306,6 +337,15 @@ if [ -z "$prev_head" ]; then
   echo "deploy: $PREVIOUS has no usable revision label; a rollback returns the checkout to ${prev_head:0:7}, where it is now"
 fi
 checkout_release "$sha"
+status=0
+check_split_workers || status=$?
+case "$status" in
+  0) ;;
+  3) abort_before_swap "compose.vps.yaml still overrides the command of worker or worker-io (DEPLOY-VPSDIME.md §11)" ;;
+  4) abort_before_swap "compose.vps.yaml has a worker-io block, with which no rollback to a release from before the queue split can work: remove it and set IO_WORKER_MEM_LIMIT and CELERY_IO_CONCURRENCY in .env.production instead (DEPLOY-VPSDIME.md §11)" ;;
+  255) abort_before_swap "lost the SSH connection while checking compose.vps.yaml" ;;
+  *) abort_before_swap "docker compose could not read the project on the VPS (error above; in compose.vps.yaml a beat block does this with a new commit, a worker-io block with an older one, DEPLOY-VPSDIME.md §11)" ;;
+esac
 
 echo "deploy: shipping the image"
 docker save "$IMAGE" | gzip | vps 'gunzip | docker load' \

@@ -16,6 +16,10 @@
 #   FAKE_SETTINGS_ERROR=1     showmigrations fails because the settings do not load
 #   FAKE_DUMP_FAIL=1          pg_dump fails
 #   FAKE_LOAD_FAIL=1          docker load fails
+#   FAKE_STALE_OVERRIDE=<service>  compose.vps.yaml on the VPS still overrides the command of
+#                             worker or worker-io
+#   FAKE_OLD_COMMIT=1         the commit being shipped is from before the queue split: it has
+#                             `worker` and `beat`, no worker-io
 #   FAKE_REV=<commit>         revision label of an image on the VPS (default oldsha1234567, the
 #                             commit its checkout is on; empty: no label)
 #   FAKE_LABEL_FAIL=1         reading that label fails
@@ -101,7 +105,15 @@ case "$*" in
   "rev-parse --show-toplevel") echo "$FAKE_T" ;;
   "rev-parse --verify "*) echo newsha1234567 ;;
   "-C "*" rev-parse HEAD") vps_head ;;
-  "archive "* | "show "*) echo x ;;
+  "archive "*) echo x ;;
+  # The compose file of the commit: this repository's, or the shape from before the queue split.
+  "show "*:compose.prod.yaml)
+    if [ -n "${FAKE_OLD_COMMIT:-}" ]; then
+      printf '%s\n' 'services:' '  worker:' '  beat:'
+    else
+      cat "$FAKE_ROOT/compose.prod.yaml"
+    fi
+    ;;
 esac
 exit 0
 FAKE
@@ -127,7 +139,32 @@ running() {
 compose() {
   while [ "${1:-}" = --env-file ] || [ "${1:-}" = -f ]; do shift 2; done
   case "$*" in
-    "config --services") printf '%s\n' postgres redis migrate api worker beat ;;
+    "config --services")
+      printf '%s\n' postgres redis migrate api worker
+      if [ -n "${FAKE_OLD_COMMIT:-}" ]; then echo beat; else echo worker-io; fi
+      ;;
+    # The rendered project: only the workers' commands matter to a deploy script.
+    "config")
+      if [ -n "${FAKE_OLD_COMMIT:-}" ]; then
+        # As Compose does: the override cannot add a service that has no image.
+        if grep -q '^  worker-io:' compose.vps.yaml 2> /dev/null; then
+          echo 'service "worker-io" has neither an image nor a build context specified' >&2
+          return 1
+        fi
+        echo "- celery -A config worker -l info --concurrency=2"
+        return 0
+      fi
+      if [ "${FAKE_STALE_OVERRIDE:-}" = worker ]; then
+        echo "- celery -A config worker -l info --concurrency=2"
+      else
+        echo "- celery -A config worker -l info -Q default,llm,celery --concurrency=2"
+      fi
+      if [ "${FAKE_STALE_OVERRIDE:-}" = worker-io ]; then
+        echo "- celery -A config worker -l info -Q io -P threads --concurrency=16"
+      else
+        echo "- exec celery -A config worker -l info -Q io -P threads --concurrency=8 -B --schedule x"
+      fi
+      ;;
     "ps -a -q "*)
       [ "$4" != "${FAKE_ONEOFF:-}" ] || echo "cid-$4-run"
       echo "cid-$4"
@@ -254,7 +291,7 @@ run_script() {
   STATUS=0
   (
     cd "$T"
-    PATH="$T/bin:$PATH" FAKE_T="$T" HOME="$T/home" DEPLOY_DIR="$T/vps" CF_LOG="$T/cf.log" \
+    PATH="$T/bin:$PATH" FAKE_T="$T" FAKE_ROOT="$ROOT" HOME="$T/home" DEPLOY_DIR="$T/vps" CF_LOG="$T/cf.log" \
       DEPLOY_HOST=fake-vps.invalid bash "$ROOT/scripts/$script" "$@"
   ) > "$T/output" 2>&1 < /dev/null || STATUS=$?
 }
@@ -323,7 +360,7 @@ run_script deploy.sh rollback
 expect_success
 expect_output "rolled back to the previous image"
 expect_no_call "docker load"
-expect_order "docker tag sparktal-be:previous sparktal-be:prod" "up -d --no-build"
+expect_order "docker tag sparktal-be:previous sparktal-be:prod" "up -d --no-build --remove-orphans"
 
 new_case "no pending migrations: checkout first, no dump"
 run_script deploy.sh
@@ -387,18 +424,71 @@ FAKE_LOAD_FAIL=1 run_script deploy.sh
 expect_nothing_swapped
 expect_no_call "showmigrations"
 
+for service in worker worker-io; do
+  new_case "an override of the $service command: the image is not shipped"
+  FAKE_STALE_OVERRIDE=$service run_script deploy.sh
+  expect_nothing_swapped
+  expect_output "compose.vps.yaml still overrides the command of worker or worker-io"
+  expect_no_call "docker load"
+done
+
+# With the block, no rollback to a release from before the split could read the project.
+for block in '  worker-io:' '    "worker-io" :  # memory' '  worker-io: {mem_limit: 512m}'; do
+  new_case "a worker-io block in the override ('$block'): the image is not shipped"
+  printf '%s\n' 'services:' "$block" > "$T/vps/compose.vps.yaml"
+  run_script deploy.sh
+  expect_nothing_swapped
+  expect_output "compose.vps.yaml has a worker-io block"
+  expect_no_output "still overrides"
+  expect_no_call "docker load"
+done
+
+new_case "an override that only mentions worker-io ships"
+printf '%s\n' '# worker-io: see IO_WORKER_MEM_LIMIT' 'services:' '  worker:' '    mem_limit: 512m # not worker-io:' \
+  > "$T/vps/compose.vps.yaml"
+run_script deploy.sh
+expect_success
+expect_output "newsha1 is live"
+
+new_case "the connection drops during the override check: not reported as an override"
+FAKE_SSH_DROP='config=$(compose config)' run_script deploy.sh
+expect_nothing_swapped
+expect_output "lost the SSH connection while checking compose.vps.yaml"
+expect_no_output "still overrides"
+expect_no_call "docker load"
+
+new_case "an older commit without worker-io ships"
+FAKE_OLD_COMMIT=1 run_script deploy.sh
+expect_success
+expect_output "newsha1 is live"
+expect_order "docker load" "up -d --no-build --remove-orphans"
+
+new_case "an older commit with an override naming worker-io: nothing is swapped"
+printf '%s\n' 'services:' '  worker-io:' '    mem_limit: 384m' > "$T/vps/compose.vps.yaml"
+FAKE_OLD_COMMIT=1 run_script deploy.sh
+expect_nothing_swapped
+expect_output "a worker-io block with an older one"
+expect_no_call "docker load"
+
+new_case "compose cannot read the project: not reported as an override"
+FAKE_DOCKER_FAIL="compose.prod.yaml config" run_script deploy.sh
+expect_nothing_swapped
+expect_output "docker compose could not read the project on the VPS"
+expect_no_output "still overrides"
+expect_no_call "docker load"
+
 new_case "swap fails: image and compose files go back, migrations are reported"
 FAKE_UNHEALTHY=worker FAKE_PENDING=1 run_script deploy.sh
 expect_failure
-expect_order "up -d --no-build" "docker tag sparktal-be:prod sparktal-be:failed" \
+expect_order "up -d --no-build --remove-orphans" "docker tag sparktal-be:prod sparktal-be:failed" \
   "docker tag sparktal-be:previous sparktal-be:prod" "git reset -q --keep oldsha1234567" \
-  "up -d --no-build"
+  "up -d --no-build --remove-orphans"
 expect_output "not healthy after 80 checks: worker"
 expect_output "WARNING migrations"
 expect_no_output "is live"
 
 new_case "swap fails without migrations: no warning about them"
-FAKE_UNHEALTHY=beat run_script deploy.sh
+FAKE_UNHEALTHY=worker-io run_script deploy.sh
 expect_failure
 expect_order "up -d --no-build" "docker tag sparktal-be:previous sparktal-be:prod" \
   "git reset -q --keep oldsha1234567" "up -d --no-build"
@@ -756,9 +846,25 @@ expect_output "could not read the free disk space on the VPS"
 expect_no_call "docker tag"
 expect_no_call "docker load"
 
-# deploy-staging.sh reads this file on the VPS before it builds.
+# deploy-staging.sh reads .env.production on the VPS before it builds. compose.prod.yaml is the
+# one of the last deploy.
 staging_env() {
   printf '%s\n' STACK_NAME=sparktal-stg IMAGE_TAG=stg > "$T/vps/.env.production"
+  echo old > "$T/vps/compose.prod.yaml"
+}
+
+expect_compose_file() {
+  [ "$(cat "$T/vps/compose.prod.yaml")" = "$1" ] || fail "compose.prod.yaml on the VPS is not '$1'"
+  [ ! -e "$T/vps/compose.prod.yaml.check" ] || fail "left the temporary compose file on the VPS"
+}
+
+# A stopped check: nothing shipped, overwritten or started.
+expect_staging_untouched() {
+  expect_failure
+  expect_compose_file old
+  expect_no_call "docker load"
+  expect_no_call "up -d"
+  expect_no_output "is live"
 }
 
 new_case "a staging deploy goes live"
@@ -766,8 +872,68 @@ staging_env
 run_script deploy-staging.sh
 expect_success
 expect_output "newsha1 is live on staging"
-expect_order "docker build" "docker load" "up -d --no-build"
+expect_order "docker build" "compose.prod.yaml.check config" "docker load" \
+  "up -d --no-build --remove-orphans"
+expect_compose_file "$(cat "$ROOT/compose.prod.yaml")"
 expect_call "-o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+
+new_case "an older commit without worker-io ships to staging"
+staging_env
+FAKE_OLD_COMMIT=1 run_script deploy-staging.sh
+expect_success
+expect_output "newsha1 is live on staging"
+expect_order "compose.prod.yaml.check config" "docker load" "up -d --no-build --remove-orphans"
+expect_compose_file "$(printf '%s\n' 'services:' '  worker:' '  beat:')"
+
+new_case "an older commit with an override naming worker-io on staging: nothing changes"
+staging_env
+printf '%s\n' 'services:' '  worker-io:' '    mem_limit: 384m' > "$T/vps/compose.vps.yaml"
+FAKE_OLD_COMMIT=1 run_script deploy-staging.sh
+expect_staging_untouched
+expect_output "a worker-io block with an older one"
+
+new_case "staging checks the new compose file together with the VPS's override"
+staging_env
+echo "services: {}" > "$T/vps/compose.vps.yaml"
+run_script deploy-staging.sh
+expect_success
+expect_call "-f compose.prod.yaml.check -f compose.vps.yaml config"
+
+for service in worker worker-io; do
+  new_case "an override of the $service command on staging: nothing changes"
+  staging_env
+  FAKE_STALE_OVERRIDE=$service run_script deploy-staging.sh
+  expect_staging_untouched
+  expect_output "deploy-staging: fix compose.vps.yaml first"
+done
+
+new_case "a worker-io block in the override on staging: nothing changes"
+staging_env
+printf '%s\n' 'services:' '  worker-io:' '    mem_limit: 384m' > "$T/vps/compose.vps.yaml"
+run_script deploy-staging.sh
+expect_staging_untouched
+expect_output "deploy-staging: compose.vps.yaml has a worker-io block"
+expect_no_output "fix compose.vps.yaml first"
+
+new_case "an override on staging that only mentions worker-io ships"
+staging_env
+printf '%s\n' '# worker-io: see IO_WORKER_MEM_LIMIT' 'services: {}' > "$T/vps/compose.vps.yaml"
+run_script deploy-staging.sh
+expect_success
+
+new_case "the connection drops during the check on staging: not reported as an override"
+staging_env
+FAKE_SSH_DROP="compose.prod.yaml.check" run_script deploy-staging.sh
+expect_staging_untouched
+expect_output "deploy-staging: lost the SSH connection while checking compose.vps.yaml"
+expect_no_output "fix compose.vps.yaml first"
+
+new_case "compose cannot read the project on staging: nothing changes"
+staging_env
+FAKE_DOCKER_FAIL="compose.prod.yaml.check config" run_script deploy-staging.sh
+expect_staging_untouched
+expect_output "docker compose could not read the project on the VPS"
+expect_no_output "fix compose.vps.yaml first"
 
 new_case "a staging deploy whose final prune fails: warn, the release is live"
 staging_env

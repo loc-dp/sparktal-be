@@ -4,16 +4,18 @@ from datetime import time
 from typing import Any
 
 from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from simple_history.models import HistoricalRecords
 
 from apps.accounts.models import User
 from apps.companies.models import Company, Office, Team
 from apps.core.errors import coded
+from apps.core.search import Fold
 
 
 class JobStatus(models.TextChoices):
@@ -240,6 +242,7 @@ class Job(models.Model):
                 condition=Q(deleted_at__isnull=True),
                 name="job_live_published_idx",
             ),
+            GinIndex(OpClass(Fold(F("title")), name="gin_trgm_ops"), name="job_title_fold_trgm"),
         )
 
     def __str__(self) -> str:

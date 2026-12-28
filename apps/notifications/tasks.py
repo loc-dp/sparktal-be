@@ -1,20 +1,26 @@
-"""The two daily scans: offers about to lapse and placements about to leave their cam kết.
+"""The socket push of stored notifications, the two daily scans (offers about to lapse and
+placements about to leave their cam kết), and the daily purge of old rows.
 
-Both are idempotent by dedupe key, so a second run the same day, or a retry, tells nobody twice.
+Both scans are idempotent by dedupe key, so a second run the same day, or a retry, tells nobody
+twice.
 """
 
 import logging
 from datetime import timedelta
 
 from celery import shared_task
+from django.conf import settings
 from django.db.models import F
 from django.db.models.lookups import LessThanOrEqual
 from django.utils import timezone
 
 from apps.candidates.models import Application, Stage
+from apps.core.purge import delete_in_batches, purge_deadline
 from apps.hiring.models import Placement
 from apps.hiring.placements import PlacementStatus, filter_by_status
 from apps.notifications.emitters import emit_guarantee_ending, emit_offer_expiring
+from apps.notifications.models import Notification
+from apps.notifications.services import push_stored
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +29,12 @@ OFFER_WARNING_DAYS = 2
 # first run after a deploy from telling about every old offer left at Offer.
 OFFER_LAPSED_DAYS = 14
 GUARANTEE_WARNING_DAYS = 7
+
+
+@shared_task(name="notifications.push")
+def push_notifications(notification_ids: list[str]) -> int:
+    """Push stored rows to their owners' sockets, on the `io` worker."""
+    return push_stored(notification_ids)
 
 
 @shared_task(name="notifications.scan_offer_expiring")
@@ -61,3 +73,22 @@ def scan_guarantee_ending() -> int:
         emit_guarantee_ending(placement, placement.ends_on)  # type: ignore[attr-defined]
         count += 1
     return count
+
+
+@shared_task(name="notifications.purge_old_notifications")
+def purge_old_notifications() -> int:
+    """Delete the rows read more than NOTIFICATION_READ_RETENTION_DAYS ago, and those created more
+    than NOTIFICATION_RETENTION_DAYS ago, read or not.
+
+    A deleted row frees its `dedupe_key`, and no old event can take it again: both scans above
+    stop looking at an event within weeks of first telling it, and every other key names something
+    that happens once.
+    """
+    now = timezone.now()
+    read_before = now - timedelta(days=settings.NOTIFICATION_READ_RETENTION_DAYS)
+    created_before = now - timedelta(days=settings.NOTIFICATION_RETENTION_DAYS)
+    deadline = purge_deadline()
+    return sum(
+        delete_in_batches(Notification.objects.filter(**past), deadline=deadline)
+        for past in ({"created_at__lt": created_before}, {"read_at__lt": read_before})
+    )

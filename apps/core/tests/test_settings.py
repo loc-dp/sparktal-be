@@ -31,6 +31,9 @@ report = {
     "conn_max_age": module.DATABASES["default"]["CONN_MAX_AGE"],
     "ops_email": module.SPARKTAL_OPS_EMAIL,
     "sentry": calls,
+    "s3_backend": module.STORAGES["default"]["BACKEND"],
+    "s3_options": module.STORAGES["default"].get("OPTIONS", {}),
+    "s3_max_memory": module.AWS_S3_MAX_MEMORY_SIZE,
 }
 print(json.dumps(report, default=str))
 """
@@ -102,6 +105,23 @@ def test_sentry_never_gets_locals_or_bodies() -> None:
 )
 def test_sentry_release_comes_from_the_image(env: dict[str, str], release: str | None) -> None:
     assert sentry_options(PROD_ENV | env)["release"] == release
+
+
+def test_s3_files_spill_to_disk_and_links_use_signature_v4() -> None:
+    result = load_settings("config.settings.base", PROD_ENV)
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    # django-storages' own default, 0, keeps a whole file in memory however large it is.
+    assert report["s3_max_memory"] == 5 * 1024 * 1024
+    assert report["s3_options"]["signature_version"] == "s3v4"
+
+
+def test_s3_uploads_get_random_names() -> None:
+    result = load_settings("config.settings.prod", PROD_ENV)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["s3_backend"] == "apps.core.storage.RandomNameS3Storage"
 
 
 def test_ops_email_has_no_default() -> None:

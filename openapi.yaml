@@ -1125,6 +1125,21 @@ paths:
       description: |-
         The threads a person has written in. A thread with only system lines is not listed; open
         it by id.
+      parameters:
+      - in: query
+        name: cursor
+        schema:
+          type: string
+        description: From the `next` or `previous` link of a page. With this or `page_size`,
+          the answer is one page, `{next, previous, results}`, newest activity first,
+          not the bare array.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+        description: Threads per page, 1–100, default 30. With this or `cursor`, the
+          answer is one page, `{next, previous, results}`, newest activity first,
+          not the bare array.
       tags:
       - chat
       security:
@@ -1332,6 +1347,28 @@ paths:
               schema:
                 type: string
                 format: binary
+          description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/v1/chat/unread-count:
+    get:
+      operationId: chat_unread_count_retrieve
+      description: The caller's unread messages, summed over the threads their chat
+        list holds.
+      tags:
+      - chat
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatUnreadCount'
           description: ''
         4XX:
           description: Error
@@ -5684,6 +5721,14 @@ components:
       required:
       - id
       - nickname
+    ChatUnreadCount:
+      type: object
+      description: Unread messages over every thread the caller's chat list holds.
+      properties:
+        unread:
+          type: integer
+      required:
+      - unread
     Company:
       type: object
       properties:

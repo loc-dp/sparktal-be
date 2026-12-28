@@ -1,4 +1,5 @@
-# Production stack: postgres, redis, a one-shot migrate, the API, the Celery worker and beat.
+# Production stack: postgres, redis, a one-shot migrate, the API and two Celery workers (worker-io
+# runs beat too).
 #
 #   cp .env.production.example .env.production      # then fill it in
 #   docker compose --env-file .env.production -f compose.prod.yaml up -d --build
@@ -38,6 +39,17 @@ services:
   postgres:
     image: postgres:18-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    # pg_stat_statements totals the time of every query, once someone has run CREATE EXTENSION for it
+    # (DEPLOY-VPSDIME.md §11); a `command:` in compose.vps.yaml would drop it. Django binds values on
+    # the client, so a logged statement holds personal data: the slow-statement log stays off, and
+    # the last two settings keep the statement and its DETAIL out of the log of an error. The ERROR
+    # line itself stays, and can quote a malformed value.
+    command: >-
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
+      -c log_min_error_statement=panic
+      -c log_error_verbosity=terse
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -110,10 +122,12 @@ services:
       retries: 5
       start_period: 20s
 
+  # Exports, purges and scans (default) and CV/JD parsing (llm). `celery` is the queue of releases
+  # before the split: tasks they queued, or queue after a rollback, are still picked up.
   worker:
     <<: *app
-    mem_limit: ${WORKER_MEM_LIMIT:-1g}
-    command: celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
+    mem_limit: ${WORKER_MEM_LIMIT:-896m}
+    command: celery -A config worker -l info -Q default,llm,celery --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
     healthcheck:
       # A broker round trip: the worker answers a ping only when its main loop is alive.
       test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 10"]
@@ -127,18 +141,37 @@ services:
       redis:
         condition: service_healthy
 
-  beat:
+  # Mail and socket pushes (io), on threads so that one slow send does not hold up the rest. -B runs
+  # beat here too: it fires CELERY_BEAT_SCHEDULE, and `worker` runs those tasks. Never run a second
+  # worker-io, or every scheduled task is sent twice. Eight threads, because a mail server that
+  # accepts and never answers holds one for 10 s (EMAIL_TIMEOUT) per attempt, and pushes share them.
+  worker-io:
     <<: *app
-    mem_limit: ${BEAT_MEM_LIMIT:-256m}
-    # Fires CELERY_BEAT_SCHEDULE (the export and CV/JD-parse purges); the worker runs them.
-    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+    mem_limit: ${IO_WORKER_MEM_LIMIT:-384m}
+    # /tmp survives a container restart: the touch keeps the files of the last run from reading as a
+    # dead beat before this run has written them. Their content stays, so overdue tasks still run.
+    command:
+      - sh
+      - -c
+      - >-
+        find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -exec touch {} +;
+        exec celery -A config worker -l info -Q io -P threads --concurrency=${CELERY_IO_CONCURRENCY:-8} -B --schedule /tmp/celerybeat-schedule
     healthcheck:
-      # The schedule is a SQLite shelve in WAL mode: the main file's mtime never moves, the -wal
-      # and -shm files change each time a task is sent. The longest gap in CELERY_BEAT_SCHEDULE is
-      # 30 minutes (:07 -> :37), so 45 leaves room; a beat that stopped sending goes stale.
-      test: ["CMD-SHELL", "find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -mmin -45 | grep -q ."]
+      # The ping proves the worker, the schedule files prove beat: it rewrites them at least every
+      # 5 minutes (in WAL mode the -wal and -shm files move, the main one does not). Nobody
+      # restarts a beat that died alone, and Docker does not restart an unhealthy container, so
+      # files older than 45 minutes end PID 1: the worker finishes the mail in flight and exits,
+      # and `restart:` starts both again. No file yet (still starting) or a failed ping (Redis
+      # away) only marks the container unhealthy. A stuck beat is not the only end of PID 1: with
+      # Redis away for about 45 minutes, Celery itself gives up (100 reconnects), in both workers.
+      test:
+        - CMD-SHELL
+        - >-
+          schedule() { find /tmp -maxdepth 1 -name 'celerybeat-schedule*' "$$@" | grep -q .; };
+          if schedule && ! schedule -mmin -45; then kill -TERM 1; exit 1; fi;
+          celery -A config inspect ping -d celery@$$HOSTNAME --timeout 10 && schedule -mmin -45
       interval: 60s
-      timeout: 10s
+      timeout: 20s
       retries: 3
       start_period: 30s
     depends_on:

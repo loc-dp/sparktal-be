@@ -4,7 +4,7 @@ The owner is named to company users only; recruiter payloads never carry it (rul
 """
 
 import calendar
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from datetime import date, datetime
 from typing import TypedDict
 from uuid import UUID
@@ -18,7 +18,7 @@ from apps.candidates.models import Application, Stage
 from apps.core.errors import coded
 from apps.hiring.emails import notify_ops_duplicate_review
 from apps.hiring.workflow import StageConflict
-from apps.jobs.access import can_view_job
+from apps.jobs.access import can_view_job, visible_among
 from apps.notifications.emitters import emit_duplicate_review
 
 NOT_A_DUPLICATE = coded(
@@ -59,14 +59,23 @@ def owned_until(application: Application) -> date | None:
     return _add_months(timezone.localtime(application.submitted_at).date(), DEFAULT_WINDOW_MONTHS)
 
 
+def visible_first_jobs(viewer: User, applications: Iterable[Application]) -> set[UUID]:
+    """`duplicate_owner`'s `visible_job_ids` for a list of rows: of the jobs their first
+    submissions sit on, those `viewer` sees. Load `duplicate_of` with the rows."""
+    return visible_among(
+        viewer,
+        (row.duplicate_of.job_id for row in applications if row.duplicate_of is not None),
+    )
+
+
 def duplicate_owner(
     application: Application, viewer: User, *, visible_job_ids: Collection[UUID] | None = None
 ) -> DuplicateOwner | None:
     """The agency that submitted the candidate first, and how long it keeps them.
 
     `stage` is the first application's stage, shown only when `viewer` can see its job. A list
-    that already knows the viewer's jobs passes them as `visible_job_ids`, so a non-admin
-    viewer costs no query per row.
+    passes `visible_job_ids` (`visible_first_jobs` of its rows), so a non-admin viewer costs no
+    query per row.
     """
     first = application.duplicate_of
     if not application.is_duplicate or first is None:

@@ -10,7 +10,8 @@ from typing import Any, cast
 
 from django.core.cache import cache
 from django.db.models import QuerySet
-from django.http import FileResponse, Http404
+from django.http import Http404
+from django.http.response import HttpResponseBase
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -36,7 +37,7 @@ from apps.chat.signals import ensure_candidate_channel
 from apps.companies.access import NO_COMPANY, membership_of
 from apps.core.documents import extract_text
 from apps.core.errors import with_params
-from apps.core.http import content_disposition
+from apps.core.http import file_response
 from apps.core.pagination import DefaultPagination
 from apps.core.throttling import WriteScopedThrottleMixin
 from apps.hiring.access import (
@@ -48,7 +49,7 @@ from apps.hiring.access import (
 from apps.hiring.actions import revert_action
 from apps.hiring.cv import CvKind, cv_kind
 from apps.hiring.discussion import post_message
-from apps.hiring.duplicates import duplicate_owner, request_duplicate_review
+from apps.hiring.duplicates import duplicate_owner, request_duplicate_review, visible_first_jobs
 from apps.hiring.models import (
     ApprovalRequest,
     CandidateNote,
@@ -520,7 +521,7 @@ class DiscussionView(WriteScopedThrottleMixin, APIView):
 class CvInlineView(APIView):
     """The submitted PDF for the in-page viewer; other formats have no inline view."""
 
-    def get(self, request: Request, pk: Any) -> FileResponse:
+    def get(self, request: Request, pk: Any) -> HttpResponseBase:
         application = shared_application_or_404(acting_user(request), pk)
         if cv_kind(application.cv_filename) != CvKind.PDF or not application.cv_file:
             raise Http404
@@ -528,9 +529,13 @@ class CvInlineView(APIView):
             handle = application.cv_file.open("rb")
         except (FileNotFoundError, OSError) as error:
             raise Http404 from error
-        response = FileResponse(handle, content_type="application/pdf")
-        response["Content-Disposition"] = content_disposition(application.cv_filename, inline=True)
-        response["X-Content-Type-Options"] = "nosniff"
+        response = file_response(
+            request,
+            handle,
+            filename=application.cv_filename,
+            content_type="application/pdf",
+            inline=True,
+        )
         # Opened straight in a tab, an uploaded PDF must not run with this origin's rights.
         response["Content-Security-Policy"] = "sandbox"
         return response
@@ -814,11 +819,13 @@ def pipeline_payload(user: User, job: Job) -> dict[str, Any]:
     rounds = Interview.objects.filter(application__job=job)
     has_rounds = set(rounds.values_list("application_id", flat=True))
     upcoming = set(rounds.filter(starts_at__gte=now).values_list("application_id", flat=True))
-    visible_job_ids = set(jobs_visible_to(user).values_list("pk", flat=True))
+    visible_job_ids = visible_first_jobs(user, applications)
     # Only copies on jobs the caller sees: a hidden job's copy must not show on this card.
     first_submissions = set(
         Application.objects.filter(
-            duplicate_of__job=job, job__company_id=job.company_id, job_id__in=visible_job_ids
+            duplicate_of__job=job,
+            job__company_id=job.company_id,
+            job__in=jobs_visible_to(user),
         )
         .values_list("duplicate_of_id", flat=True)
         .distinct()

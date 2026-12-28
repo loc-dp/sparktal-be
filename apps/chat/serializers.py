@@ -267,6 +267,12 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
         }
 
 
+class ChatUnreadCountSerializer(serializers.Serializer[Any]):
+    """Unread messages over every thread the caller's chat list holds."""
+
+    unread = serializers.IntegerField()
+
+
 class MessagePageSerializer(serializers.Serializer[Any]):
     results = MessageSerializer(many=True)
     has_more = serializers.BooleanField()

@@ -22,3 +22,8 @@ def test_feed_index_is_user_then_newest_first() -> None:
 
 def test_dedupe_key_has_its_own_index() -> None:
     assert _indexes()["notifications_dedupe_key"]["columns"] == ["dedupe_key"]
+
+
+def test_user_has_no_index_of_its_own() -> None:
+    # `(user, -created_at)` and the unread-key constraint both start with the user.
+    assert [info for info in _indexes().values() if info["columns"] == ["user_id"]] == []

@@ -248,7 +248,7 @@ def test_post_message_broadcasts_after_commit(
     django_capture_on_commit_callbacks: Any,
 ) -> None:
     sent: list[Any] = []
-    monkeypatch.setattr(discussion, "broadcast_message", sent.append)
+    monkeypatch.setattr(discussion, "queue_broadcast", sent.append)
     with django_capture_on_commit_callbacks(execute=True):
         message = discussion.post_message(
             application, author=company_ta, body="Can he start in May?"

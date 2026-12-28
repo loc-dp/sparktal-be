@@ -2,8 +2,8 @@
 #   dev   the locked dependencies including the dev group; the source is bind-mounted
 #         (compose.yaml).
 #   prod  the default and last stage: runtime dependencies only, the source baked in, the
-#         static files collected, no root. One image runs the API, the Celery worker and beat
-#         (compose.prod.yaml picks the command).
+#         static files collected, no root. One image runs the API and the two Celery workers, one
+#         of which runs beat too (compose.prod.yaml picks the command).
 
 FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base
 
@@ -55,8 +55,8 @@ RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin app
 
 COPY --from=prod-deps /opt/venv /opt/venv
 # The code belongs to root and is read-only for `app`: a bug or an injected request cannot rewrite
-# the source. The app writes only to /tmp (gunicorn, the Celery beat schedule, the export zips);
-# media goes to S3 and the static files are collected below, at build time.
+# the source. The app writes only to /tmp (gunicorn, the beat schedule of worker-io, the export
+# zips); media goes to S3 and the static files are collected below, at build time.
 COPY --chown=root:root --chmod=u=rwX,go=rX . .
 
 # collectstatic only reads the settings, so throwaway values stand in for the real ones,

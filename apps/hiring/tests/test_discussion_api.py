@@ -65,7 +65,7 @@ def test_company_posts_into_the_candidate_thread(
     django_capture_on_commit_callbacks: Any,
 ) -> None:
     sent: list[Any] = []
-    monkeypatch.setattr(discussion, "broadcast_message", sent.append)
+    monkeypatch.setattr(discussion, "queue_broadcast", sent.append)
     with django_capture_on_commit_callbacks(execute=True):
         response = ta_client.post(url(application), {"body": "Can he start in May?"}, format="json")
     assert response.status_code == 201

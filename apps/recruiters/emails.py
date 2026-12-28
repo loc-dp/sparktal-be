@@ -3,7 +3,7 @@ import logging
 from django.conf import settings
 
 from apps.core.emails import build_email
-from apps.jobs.notifications import send_safely
+from apps.core.mail import send_email_async
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
 logger = logging.getLogger(__name__)
@@ -26,4 +26,4 @@ def send_review_result(profile: RecruiterProfile) -> None:
     except Exception:
         logger.exception("Could not prepare the review result email for %s", profile.pk)
         return
-    send_safely(message)
+    send_email_async(message)

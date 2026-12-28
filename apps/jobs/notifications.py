@@ -1,16 +1,14 @@
 import logging
 from collections.abc import Sequence
-from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
-from django.core.mail import EmailMultiAlternatives
 from django.utils.text import capfirst
 
 from apps.accounts.models import User, UserKind
 from apps.companies.models import CompanyRole
 from apps.core.emails import build_email
-from apps.core.tasks import send_email_task
+from apps.core.mail import format_vnd, send_email_async
 from apps.jobs.access import can_change_job, members_who_can_view
 from apps.jobs.bounty import commission_estimate, commission_is_exact
 from apps.jobs.models import (
@@ -23,39 +21,6 @@ from apps.jobs.models import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def send_safely(message: EmailMultiAlternatives) -> None:
-    """Send `message`; a failure is logged and never raised, so it cannot break a request."""
-    try:
-        message.send()
-    except Exception:
-        logger.exception(
-            "Could not send email %r to %d recipient(s)", message.subject, len(message.to)
-        )
-
-
-def send_email_async(message: EmailMultiAlternatives) -> None:
-    """Queue a non-blocking notification email on Celery; fall back to `send_safely` if the
-    broker is unavailable, never raising inside an HTTP request."""
-    html_body = next(
-        (str(content) for content, mimetype in message.alternatives if mimetype == "text/html"),
-        None,
-    )
-    try:
-        send_email_task.delay(
-            subject=str(message.subject),
-            body=str(message.body),
-            from_email=str(message.from_email or settings.DEFAULT_FROM_EMAIL),
-            to=list(message.to),
-            html_body=html_body,
-        )
-    except Exception:
-        logger.exception(
-            "Could not queue notification email to %d recipient(s); falling back to sync send",
-            len(message.to),
-        )
-        send_safely(message)
 
 
 def _admins_who_can_view(job: Job) -> list[User]:
@@ -183,19 +148,14 @@ def notify_ops_job_edited(job: Job, fields: Sequence[str]) -> None:
     _notify_ops("email/ops_job_edited", job, fields=[_field_label(name) for name in fields])
 
 
-def _vnd(amount: Decimal) -> str:
-    """`120.000.000`, as the marketplace writes VND."""
-    return f"{int(amount):,}".replace(",", ".")
-
-
 def _commission(job: Job) -> str:
     """The commission as a headhunter reads it: an amount, never the bounty percentage."""
     estimate = commission_estimate(job)
     if estimate is None:
         return "based on the final salary"
     if commission_is_exact(job):
-        return f"{_vnd(estimate)} ₫"
-    return f"~{_vnd(estimate)} ₫ (estimate)"
+        return f"{format_vnd(estimate)} ₫"
+    return f"~{format_vnd(estimate)} ₫ (estimate)"
 
 
 def notify_recruiter_assigned(assignment: JobAssignment) -> None:

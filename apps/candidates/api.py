@@ -5,7 +5,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, QuerySet
-from django.http import FileResponse, Http404
+from django.http import Http404
+from django.http.response import HttpResponseBase
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -50,9 +51,12 @@ from apps.candidates.serializers import (
 )
 from apps.candidates.tasks import parse_cv
 from apps.core.errors import coded
-from apps.core.http import content_disposition
+from apps.core.files import staged_file
+from apps.core.http import file_response
 from apps.core.pagination import DefaultPagination
+from apps.core.search import matches
 from apps.core.throttling import WriteScopedThrottleMixin
+from apps.hiring.duplicates import visible_first_jobs
 from apps.hiring.serializers import SubmissionDetailSerializer
 from apps.jobs.access import (
     can_submit_to_job,
@@ -60,7 +64,6 @@ from apps.jobs.access import (
     is_assigned,
     jobs_offered_to,
     jobs_open_to,
-    jobs_visible_to,
 )
 from apps.jobs.models import Job, JobStatus
 from apps.notifications.emitters import emit_duplicate, emit_new_cv
@@ -169,10 +172,10 @@ class SubmissionCreateView(APIView):
         if upload is None and not candidate.cv_file:
             raise ValidationError({"cv_file": [NO_CV]})
         filename = (upload.name if upload is not None else candidate.cv_filename) or "cv.pdf"
-        pool_bytes: bytes | None = None
-        if upload is None:
+        content = upload
+        if content is None:
             with candidate.cv_file.open("rb") as handle:
-                pool_bytes = handle.read()
+                content = ContentFile(handle.read())
         application = Application(
             job=job,
             candidate=candidate,
@@ -184,33 +187,24 @@ class SubmissionCreateView(APIView):
             consultant_note=data["consultant_note"],
             cv_filename=filename,
         )
-        saved_blob_name = ""
         try:
-            with transaction.atomic():
-                lock_company_candidate_hashes(job.company_id, candidate)
-                if Application.objects.filter(job=job, candidate=candidate).exists():
-                    raise SubmissionConflict()
-                match = find_duplicate(job.company, candidate)
-                application.is_duplicate = match is not None
-                application.duplicate_of = match
-                if upload is not None:
-                    application.cv_file.save(filename, upload, save=False)
-                else:
-                    assert pool_bytes is not None
-                    application.cv_file.save(filename, ContentFile(pool_bytes), save=False)
-                saved_blob_name = application.cv_file.name or ""
-                application.save()
-                emit_new_cv(application)
-                if application.is_duplicate:
-                    emit_duplicate(application)
+            with staged_file(application, "cv_file", filename, content) as staged:
+                with transaction.atomic():
+                    transaction.on_commit(staged.keep)
+                    lock_company_candidate_hashes(job.company_id, candidate)
+                    if Application.objects.filter(job=job, candidate=candidate).exists():
+                        raise SubmissionConflict()
+                    match = find_duplicate(job.company, candidate)
+                    application.is_duplicate = match is not None
+                    application.duplicate_of = match
+                    application.cv_file = staged.name
+                    application.save()
+                    emit_new_cv(application)
+                    if application.is_duplicate:
+                        emit_duplicate(application)
+                staged.keep()
         except IntegrityError as error:
-            if saved_blob_name:
-                application.cv_file.storage.delete(saved_blob_name)
             raise SubmissionConflict() from error
-        except Exception:
-            if saved_blob_name:
-                application.cv_file.storage.delete(saved_blob_name)
-            raise
         return Response(
             SubmissionResultSerializer(
                 {
@@ -334,8 +328,8 @@ class RecruiterSubmissionCvView(APIView):
 
     permission_classes = (IsApprovedRecruiter,)
 
-    def get(self, request: Request, pk: Any) -> FileResponse:
-        return cv_response(get_object_or_404(my_submissions(request), pk=pk))
+    def get(self, request: Request, pk: Any) -> HttpResponseBase:
+        return cv_response(request, get_object_or_404(my_submissions(request), pk=pk))
 
 
 def job_or_404(request: Request, job_id: Any) -> Job:
@@ -361,11 +355,14 @@ def job_or_404(request: Request, job_id: Any) -> Job:
 class JobApplicationListView(ListAPIView[Application]):
     serializer_class = ApplicationListSerializer
 
-    def get_serializer_context(self) -> dict[str, Any]:
-        context: dict[str, Any] = dict(super().get_serializer_context())
-        user = cast(User, self.request.user)
-        context["visible_job_ids"] = set(jobs_visible_to(user).values_list("pk", flat=True))
-        return context
+    def get_serializer(self, *args: Any, **kwargs: Any) -> BaseSerializer[Application]:
+        context = dict(kwargs.get("context") or self.get_serializer_context())
+        # The rows to render; the schema generator passes none.
+        if kwargs.get("many") and args and "visible_job_ids" not in context:
+            user = cast(User, self.request.user)
+            context["visible_job_ids"] = visible_first_jobs(user, args[0])
+        kwargs["context"] = context
+        return super().get_serializer(*args, **kwargs)
 
     def get_queryset(self) -> QuerySet[Application]:
         job = job_or_404(self.request, self.kwargs["job_id"])
@@ -384,8 +381,7 @@ class JobApplicationListView(ListAPIView[Application]):
         search = (self.request.query_params.get("search") or "").strip()
         if search:
             queryset = queryset.filter(
-                Q(candidate__full_name__icontains=search)
-                | Q(candidate__current_title__icontains=search)
+                matches(search, "candidate__full_name", "candidate__current_title")
             )
 
         return queryset.order_by("-submitted_at")
@@ -401,16 +397,16 @@ class JobApplicationListView(ListAPIView[Application]):
 class ApplicationCvView(APIView):
     """Stream a single CV through the configured Django storage backend."""
 
-    def get(self, request: Request, pk: Any) -> FileResponse:
+    def get(self, request: Request, pk: Any) -> HttpResponseBase:
         application = get_object_or_404(
             Application.objects.select_related("job", "candidate"), pk=pk
         )
         if not can_view_job(cast(User, request.user), application.job):
             raise Http404
-        return cv_response(application)
+        return cv_response(request, application)
 
 
-def cv_response(application: Application) -> FileResponse:
+def cv_response(request: Request, application: Application) -> HttpResponseBase:
     """Stream a submitted CV through the configured Django storage backend."""
     if not application.cv_file:
         raise Http404
@@ -419,11 +415,12 @@ def cv_response(application: Application) -> FileResponse:
     except (FileNotFoundError, OSError) as exc:
         raise Http404 from exc
 
-    filename = application.cv_filename or "cv.pdf"
-    response = FileResponse(handle, content_type="application/octet-stream")
-    response["Content-Disposition"] = content_disposition(filename)
-    response["X-Content-Type-Options"] = "nosniff"
-    return response
+    return file_response(
+        request,
+        handle,
+        filename=application.cv_filename or "cv.pdf",
+        content_type="application/octet-stream",
+    )
 
 
 class CvParseCreateView(APIView):
@@ -658,7 +655,7 @@ class CandidateCvView(WriteScopedThrottleMixin, APIView):
         operation_id="candidates_cv_retrieve",
         responses={(200, "application/octet-stream"): OpenApiTypes.BINARY},
     )
-    def get(self, request: Request, pk: Any) -> FileResponse:
+    def get(self, request: Request, pk: Any) -> HttpResponseBase:
         candidate = get_object_or_404(pool_of(request), pk=pk)
         if not candidate.cv_file:
             raise Http404
@@ -666,7 +663,9 @@ class CandidateCvView(WriteScopedThrottleMixin, APIView):
             handle = candidate.cv_file.open("rb")
         except (FileNotFoundError, OSError) as exc:
             raise Http404 from exc
-        response = FileResponse(handle, content_type="application/octet-stream")
-        response["Content-Disposition"] = content_disposition(candidate.cv_filename or "cv.pdf")
-        response["X-Content-Type-Options"] = "nosniff"
-        return response
+        return file_response(
+            request,
+            handle,
+            filename=candidate.cv_filename or "cv.pdf",
+            content_type="application/octet-stream",
+        )

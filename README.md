@@ -6,32 +6,34 @@ Django 5.2 API for the Sparktal platform.
 
 ```bash
 cp .env.example .env
-docker compose up -d --build        # postgres, redis, api, worker
+docker compose up -d --build        # postgres, redis, api, worker, worker-io
 docker compose exec api python manage.py migrate
 docker compose exec api python manage.py seed_demo
 ```
 
 The API answers on <http://localhost:8001> (8000 is taken by another project on
-this machine; change `API_PORT` in `.env` if that stops being true). The Celery
-worker runs in the same image and uses the default prefork pool — the container
-is Linux, so the macOS fork problem does not apply.
+this machine; change `API_PORT` in `.env` if that stops being true). Two Celery
+workers run in the same image: `worker` (exports, purges, scans and CV/JD
+parsing) uses the default prefork pool — the container is Linux, so the macOS
+fork problem does not apply — and `worker-io` (mail and socket pushes, plus the
+beat schedule) uses threads.
 
 Code is bind-mounted, so the dev server reloads on save. After changing
 dependencies, rebuild: `docker compose up -d --build`.
 
-Logs: `docker compose logs -f api worker`.
+Logs: `docker compose logs -f api worker worker-io`.
 Shell: `docker compose exec api bash`, Django shell: `docker compose exec api python manage.py shell`.
 
 ## Dev — running Django on the host instead
 
 The containers are optional; the host tooling talks to the same Postgres and
-Redis. Stop the two app containers first so nothing else holds the port:
+Redis. Stop the app containers first so nothing else holds the port:
 
 ```bash
-docker compose stop api worker
+docker compose stop api worker worker-io
 uv sync
 uv run python manage.py runserver 8001
-uv run celery -A config worker -l info --pool=solo   # macOS needs solo
+uv run celery -A config worker -l info --pool=solo -Q default,llm,io   # macOS needs solo
 ```
 
 On macOS the prefork pool forks before the app is finalised and every task dies
@@ -55,8 +57,9 @@ Demo password: `demo123` (users listed in `apps/accounts/seed.py`).
 ## Production
 
 `Dockerfile` builds one image for the API (gunicorn with uvicorn workers, so the chat
-WebSockets work), the Celery worker and beat. `compose.prod.yaml` runs them with Postgres, Redis
-and a one-shot `migrate`. Settings live in `config/settings/prod.py`.
+WebSockets work) and two Celery workers: `worker` and `worker-io`, which also runs beat.
+`compose.prod.yaml` runs them with Postgres, Redis and a one-shot `migrate`. Settings live in
+`config/settings/prod.py`.
 
 ```bash
 cp .env.production.example .env.production      # fill in every blank value

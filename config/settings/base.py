@@ -6,6 +6,7 @@ from typing import Any
 import environ
 from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
+from kombu import Exchange, Queue
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -153,19 +154,23 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 USE_S3 = env.bool("USE_S3", default=False)
+# Reading a file from S3 downloads all of it first. Above this size it goes to a temporary file;
+# the library's default, 0, keeps any size in memory.
+AWS_S3_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 STORAGES: dict[str, dict[str, Any]] = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
 if USE_S3:
     STORAGES["default"] = {
-        "BACKEND": "storages.backends.s3.S3Storage",
+        "BACKEND": "apps.core.storage.RandomNameS3Storage",
         "OPTIONS": {
             "bucket_name": env.str("AWS_STORAGE_BUCKET_NAME"),
             "access_key": env.str("AWS_ACCESS_KEY_ID"),
             "secret_key": env.str("AWS_SECRET_ACCESS_KEY"),
             "endpoint_url": env.str("AWS_S3_ENDPOINT_URL", default=None),
             "region_name": env.str("AWS_S3_REGION_NAME", default="auto"),
+            "signature_version": "s3v4",  # R2 accepts no older signature on a presigned link
             "default_acl": None,
             "querystring_auth": True,
             "file_overwrite": False,
@@ -174,10 +179,15 @@ if USE_S3:
 
 REDIS_URL = env.str("REDIS_URL", default="redis://localhost:6379/0")
 
+# The socket timeouts end a call to a Redis that does not answer, which would otherwise block for
+# ever: a send from worker-io (no task time limits) or from a request. socket_timeout must stay
+# above the 5 s an idle websocket waits in BZPOPMIN.
 CHANNEL_LAYERS: dict[str, dict[str, Any]] = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [REDIS_URL]},
+        "CONFIG": {
+            "hosts": [{"address": REDIS_URL, "socket_connect_timeout": 2, "socket_timeout": 10}]
+        },
     },
 }
 
@@ -185,7 +195,12 @@ CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
         "LOCATION": env.str("CACHE_URL", default=REDIS_URL.rsplit("/", 1)[0] + "/1"),
-        "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+        # Finite, or a Redis that does not answer holds every throttled request for ever.
+        "OPTIONS": {
+            "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            "SOCKET_CONNECT_TIMEOUT": 2,
+            "SOCKET_TIMEOUT": 5,
+        },
         "KEY_PREFIX": "sparktal",
     }
 }
@@ -201,10 +216,52 @@ CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
+# Three queues, two workers (compose.prod.yaml): `worker` takes default and llm, `worker-io`
+# takes io. worker-io runs a threads pool, which has no soft or hard time limits, so nothing
+# routed to io may rely on the two above.
+CELERY_TASK_DEFAULT_QUEUE = "default"
+# A worker without -Q reads all of these instead of only the default one. `celery` is the queue of
+# releases before the split. Each needs an exchange and key of its own: Celery gives a queue without
+# them those of the default queue, and a message sent there would then land in all four.
+CELERY_TASK_QUEUES = [
+    Queue(name, Exchange(name), routing_key=name) for name in ("default", "llm", "io", "celery")
+]
+CELERY_TASK_ROUTES = {
+    name: {"queue": queue}
+    for name, queue in (
+        ("candidates.parse_cv", "llm"),
+        ("jobs.parse_jd", "llm"),
+        ("core.send_email", "io"),
+        ("notifications.push", "io"),
+        ("chat.broadcast_message", "io"),
+    )
+}
+# A busy process reserves no second task that an idle one could run.
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Requests publish tasks, so a broker that is gone or stalled must fail fast instead of holding
+# them: without socket timeouts such a publish never returns. max_retries and interval_start cap
+# the connection attempts of a publish with retry=False, which otherwise spends 6 s on a refused
+# connection.
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "socket_connect_timeout": 2,
+    "socket_timeout": 5,
+    "max_retries": 1,
+    "interval_start": 0,
+}
+# Old rows the daily purge tasks delete for good. Application history is the product's stage
+# timeline and is never purged.
+NOTIFICATION_READ_RETENTION_DAYS = 180  # counted from when it was read
+NOTIFICATION_RETENTION_DAYS = 365  # counted from when it was created, read or not
+HISTORY_RETENTION_DAYS = 730  # job and company history
+
 CELERY_BEAT_SCHEDULE = {
     "purge-expired-cv-exports": {
         "task": "exports.purge_expired_cv_exports",
         "schedule": crontab(minute=7),
+    },
+    "fail-stale-cv-exports": {
+        "task": "exports.fail_stale_cv_exports",
+        "schedule": crontab(minute="*/10"),
     },
     "purge-stale-cv-parses": {
         "task": "candidates.purge_stale_cv_parses",
@@ -219,6 +276,15 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.clear_expired_sessions",
         "schedule": crontab(hour=3, minute=15),
     },
+    # Daily at 03:40 and 03:50: delete the rows past their retention.
+    "purge-old-notifications": {
+        "task": "notifications.purge_old_notifications",
+        "schedule": crontab(hour=3, minute=40),
+    },
+    "purge-old-history": {
+        "task": "jobs.purge_old_history",
+        "schedule": crontab(hour=3, minute=50),
+    },
     # Daily at 07:00 Asia/Ho_Chi_Minh (CELERY_TIMEZONE).
     "scan-offer-expiring": {
         "task": "notifications.scan_offer_expiring",
@@ -232,6 +298,9 @@ CELERY_BEAT_SCHEDULE = {
 
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 EMAIL_ALLOWED_RECIPIENTS: list[str] = []
+# A stalled mail server must not hang its caller: an invite, sent inside the request, fails with
+# a 502, and on worker-io, which has no task time limits, this is what ends the send.
+EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=10)
 DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", default="Sparktal <no-reply@sparktal.com>")
 # Sparktal ops: told when a posted job waits for distribution and when a live job is edited.
 SPARKTAL_OPS_EMAIL = env.str("SPARKTAL_OPS_EMAIL", default="")

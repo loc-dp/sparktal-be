@@ -248,7 +248,7 @@ def test_a_socket_outage_still_saves_and_notifies(
     def down(message: Message) -> None:
         raise ConnectionError("channel layer down")
 
-    monkeypatch.setattr(chat_api, "broadcast_message", down)
+    monkeypatch.setattr(chat_api, "queue_broadcast", down)
     with django_capture_on_commit_callbacks(execute=True):
         response = post(client_for(recruiter_user), thread, "Still here")
     assert response.status_code == 201
@@ -267,7 +267,7 @@ def test_a_socket_outage_in_the_candidate_thread_still_notifies(
     def down(message: Message) -> None:
         raise ConnectionError("channel layer down")
 
-    monkeypatch.setattr(discussion, "broadcast_message", down)
+    monkeypatch.setattr(discussion, "queue_broadcast", down)
     application = cast(Application, thread.application)
     with django_capture_on_commit_callbacks(execute=True):
         discussion.post_message(application, author=recruiter_user, body="Ping")

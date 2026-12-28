@@ -27,6 +27,7 @@ from apps.candidates.parsing import MAX_YEARS
 from apps.companies.models import Location
 from apps.core.errors import EMAIL_INVALID, PHONE_INVALID, coded
 from apps.core.fields import PhoneField
+from apps.core.files import staged_file
 from apps.hiring.duplicates import duplicate_owner
 from apps.recruiters.models import RecruiterProfile
 
@@ -193,29 +194,47 @@ class CvParseCreateSerializer(serializers.Serializer[CvParse]):
         upload = validated_data["file"]
         owner = self.context["recruiter"]
         filename = upload.name or "cv.pdf"
-        file_sha256 = sha256_of(upload)
-        with transaction.atomic():
-            # Lock the recruiter so concurrent uploads share dedup and cannot slip under the limit.
-            RecruiterProfile.objects.select_for_update().get(pk=owner.pk)
-            earlier = earlier_read(owner, file_sha256)
-            if earlier is not None:
-                now = timezone.now()
-                return CvParse.objects.create(
-                    owner=owner,
-                    filename=filename,
-                    file_sha256=file_sha256,
-                    reused=True,
-                    status=CvParseStatus.DONE,
-                    fields=earlier.fields,
-                    reader=earlier.reader,
-                    started_at=now,
-                    finished_at=now,
-                )
-            if parses_started(owner) >= settings.CV_PARSE_DAILY_LIMIT:
-                raise CvParseQuotaExceeded
-            return CvParse.objects.create(
-                owner=owner, file=upload, filename=filename, file_sha256=file_sha256
-            )
+        attempt = CvParse(owner=owner, filename=filename, file_sha256=sha256_of(upload))
+        # These two checks only save a useless upload; `_save_locked` checks again and decides.
+        if earlier_read(owner, attempt.file_sha256) is not None:
+            with transaction.atomic():
+                self._save_locked(attempt, upload)
+            return attempt
+        if parses_started(owner) >= settings.CV_PARSE_DAILY_LIMIT:
+            raise CvParseQuotaExceeded
+        with staged_file(attempt, "file", filename, upload) as staged:
+
+            def keep_if_used() -> None:
+                if attempt.file:  # a copy of an earlier read has none
+                    staged.keep()
+
+            with transaction.atomic():
+                transaction.on_commit(keep_if_used)
+                self._save_locked(attempt, staged.name)
+            keep_if_used()
+        return attempt
+
+    def _save_locked(self, attempt: CvParse, file: UploadedFile[Any] | str) -> None:
+        """Save `attempt` as a copy of an earlier read, or as a new one that needs `file`.
+
+        A `file` that is still an upload is stored here, under the lock: that takes an earlier
+        read which vanished since the check before the lock.
+        """
+        owner = attempt.owner
+        # Lock the recruiter so concurrent uploads share dedup and cannot slip under the limit.
+        RecruiterProfile.objects.select_for_update().get(pk=owner.pk)
+        earlier = earlier_read(owner, attempt.file_sha256)
+        if earlier is not None:
+            attempt.reused = True
+            attempt.status = CvParseStatus.DONE
+            attempt.fields = earlier.fields
+            attempt.reader = earlier.reader
+            attempt.started_at = attempt.finished_at = timezone.now()
+        elif parses_started(owner) >= settings.CV_PARSE_DAILY_LIMIT:
+            raise CvParseQuotaExceeded
+        else:
+            attempt.file = file
+        attempt.save(force_insert=True)
 
 
 MAX_POOL_SKILLS = 20

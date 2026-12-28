@@ -68,7 +68,8 @@ def placeholder_key() -> str:
         writer.add_blank_page(width=595, height=842)
         buffer = io.BytesIO()
         writer.write(buffer)
-        return default_storage.save(PLACEHOLDER_KEY, ContentFile(buffer.getvalue()))
+        # `save` would add a random part, and a second scrub would not find the file.
+        default_storage._save(PLACEHOLDER_KEY, ContentFile(buffer.getvalue()))  # type: ignore[attr-defined]
     return PLACEHOLDER_KEY
 
 

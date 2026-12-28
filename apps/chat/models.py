@@ -3,12 +3,16 @@ from typing import ClassVar
 
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Coalesce
 
 from apps.accounts.models import User
 from apps.jobs.models import Job
 from apps.recruiters.models import RecruiterProfile
 
 BODY_MAX_LENGTH = 4000
+# The order of the paged chat list, and of the index that serves it. A thread with no timestamp
+# sorts by its creation instead of dropping out of a cursor.
+LAST_ACTIVITY = Coalesce("last_message_at", "created_at")
 
 
 class MessageKind(models.TextChoices):
@@ -41,6 +45,9 @@ class Channel(models.Model):
                 condition=Q(application__isnull=True),
                 name="chat_general_channel_job_recruiter",
             )
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(LAST_ACTIVITY.desc(), F("id").desc(), name="chat_channel_recent_idx")
         ]
         ordering = (F("last_message_at").desc(nulls_last=True), "-created_at")
 

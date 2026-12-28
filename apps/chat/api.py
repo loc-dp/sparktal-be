@@ -70,9 +70,13 @@ def page_limit(request: Request) -> int:
     try:
         value = int(raw)
     except ValueError as error:
-        raise serializers.ValidationError({"limit": ["Enter a whole number."]}) from error
+        raise serializers.ValidationError(
+            {"limit": ["Enter a whole number."]}, code="invalid_request"
+        ) from error
     if not 1 <= value <= MAX_PAGE:
-        raise serializers.ValidationError({"limit": [f"limit must be between 1 and {MAX_PAGE}."]})
+        raise serializers.ValidationError(
+            {"limit": [f"limit must be between 1 and {MAX_PAGE}."]}, code="invalid_request"
+        )
     return value
 
 

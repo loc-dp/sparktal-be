@@ -14,10 +14,13 @@ from apps.accounts.invites import InviteError, send_password_invite
 from apps.accounts.models import User, UserKind
 from apps.companies.members import EMAIL_TAKEN
 from apps.companies.provisioning import SPARKTAL_INVITER
+from apps.core.errors import coded
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.serializers import NICKNAME_TAKEN, clean_nickname, nickname_is_free
 
-INVITE_FAILED = "The invite email could not be sent. Nothing was created."
+INVITE_FAILED = coded(
+    "The invite email could not be sent. Nothing was created.", "recruiter_invite_failed"
+)
 
 
 class InviteFailed(Exception):

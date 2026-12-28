@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.invites import InviteError, send_password_invite
-from apps.companies.access import company_of, membership_of
+from apps.companies.access import NO_COMPANY, company_of, membership_of
 from apps.companies.home import home_payload
 from apps.companies.images import ImageKind, shrink_to_webp, store_image
 from apps.companies.members import (
@@ -40,6 +41,7 @@ from apps.companies.serializers import (
     TeamWriteSerializer,
 )
 from apps.companies.teams import create_team, delete_team, rename_team, resolve_team
+from apps.core.errors import coded, with_params
 from apps.core.throttling import WriteScopedThrottleMixin
 from apps.jobs.access import jobs_visible_to
 from apps.jobs.models import Job
@@ -54,32 +56,42 @@ UPLOAD_REQUEST = {
 
 ACCEPTED_IMAGE_FORMATS = {"PNG", "JPEG", "WEBP"}
 LIMITS_MB = {"logo": 2, "banner": 5}
+CANNOT_EDIT_PAGE = coded(
+    "Only a Company Admin or Talent Acquisition can edit this page.", "cannot_edit_company_page"
+)
+ADMIN_ONLY_TEAM = coded("Only a Company Admin can manage the team.", "admin_only_team")
+MEMBER_NOT_FOUND = coded("No such team member.", "member_not_found")
+TEAM_NOT_FOUND = coded("No such team.", "team_not_found")
+PASSWORD_ALREADY_SET = coded("This person has already set a password.", "password_already_set")
 
 
 def get_company_or_404(request: Request) -> Company:
     company = company_of(request.user)  # type: ignore[arg-type]
     if company is None:
-        raise NotFound("You are not a member of a company.")
+        raise NotFound(NO_COMPANY)
     return company
 
 
 def require_change_permission(request: Request, company: Company) -> None:
     if not request.user.has_perm("companies.change_company", company):
-        raise PermissionDenied("Only a Company Admin or Talent Acquisition can edit this page.")
+        raise PermissionDenied(CANNOT_EDIT_PAGE)
 
 
 def unsupported_image(file: UploadedFile[Any]) -> ValidationError:
     return ValidationError(
-        {"file": [f"“{file.name}” isn't a supported image. Use PNG, JPG or WebP."]}
+        {"file": [f"“{file.name}” isn't a supported image. Use PNG, JPG or WebP."]},
+        code=with_params("unsupported_image", name=str(file.name)),
     )
 
 
 def validate_image(file: UploadedFile[Any], kind: str) -> None:
     limit_mb = LIMITS_MB[kind]
     if file.size and file.size > limit_mb * 1024 * 1024:
-        size_mb = (file.size or 0) / 1_048_576
+        # Rounded up, so a file just over the limit never reads as the limit itself.
+        size_mb = math.ceil(file.size / 1_048_576 * 10) / 10
         raise ValidationError(
-            {"file": [f"This file is {size_mb:.1f} MB. The limit is {limit_mb} MB."]}
+            {"file": [f"This file is {size_mb:.1f} MB. The limit is {limit_mb} MB."]},
+            code=with_params("file_too_large", size=size_mb, limit=limit_mb),
         )
     try:
         image = Image.open(file)
@@ -205,7 +217,10 @@ class CompanyHomeView(APIView):
 
 class InviteEmailFailed(APIException):
     status_code = 502
-    default_detail = "We couldn't send the invite email, so nothing was saved. Please try again."
+    default_detail = coded(
+        "We couldn't send the invite email, so nothing was saved. Please try again.",
+        "invite_email_failed",
+    )
     default_code = "invite_email_failed"
 
 
@@ -240,7 +255,7 @@ def members_visible_to(request: Request, company: Company) -> QuerySet[CompanyMe
 
 def require_manage_members(request: Request, company: Company) -> None:
     if not request.user.has_perm("companies.manage_members", company):
-        raise PermissionDenied("Only a Company Admin can manage the team.")
+        raise PermissionDenied(ADMIN_ONLY_TEAM)
 
 
 def team_queryset(company: Company, counted_jobs: QuerySet[Job]) -> QuerySet[Team]:
@@ -283,7 +298,7 @@ class TeamScope:
         """Which of the company's `teams` the team list shows."""
         membership = membership_of(request.user)  # type: ignore[arg-type]
         if membership is None:
-            raise NotFound("You are not a member of a company.")
+            raise NotFound(NO_COMPANY)
         if membership.role == CompanyRole.ADMIN:
             return teams
         if membership.team_id is None:
@@ -314,13 +329,13 @@ class TeamScope:
             .first()
         )
         if membership is None:
-            raise NotFound("No such team member.")
+            raise NotFound(MEMBER_NOT_FOUND)
         return membership
 
     def team_or_404(self, request: Request, company: Company, team_id: UUID) -> Team:
         team = self.teams_of(request, company).filter(pk=team_id).first()
         if team is None:
-            raise NotFound("No such team.")
+            raise NotFound(TEAM_NOT_FOUND)
         return team
 
 
@@ -434,7 +449,7 @@ class MemberResendInviteView(TeamScope, APIView):
         membership = self.member_or_404(request, company, id)
         self.require_manage(request, company)
         if membership.user.has_usable_password():
-            raise MemberRuleError("This person has already set a password.")
+            raise MemberRuleError(PASSWORD_ALREADY_SET)
         # Sparktal locked it; allauth would mail the switched-off address "no Sparktal account".
         if membership.user.locked_at is not None:
             raise MemberRuleError(self.locked_resend_detail)

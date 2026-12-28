@@ -19,7 +19,8 @@ from apps.candidates.serializers import (
 )
 from apps.chat.models import BODY_MAX_LENGTH
 from apps.chat.serializers import mentions_field, sanitise_body
-from apps.companies.models import CompanyRole
+from apps.companies.models import CompanyRole, Location
+from apps.core.errors import coded
 from apps.hiring.cv import CvKind, cv_kind
 from apps.hiring.duplicates import owned_until
 from apps.hiring.history import StageEntryKind, stage_history
@@ -58,6 +59,9 @@ class DetailJobSerializer(serializers.Serializer[object]):
 
 class CandidateFactsSerializer(serializers.ModelSerializer[Candidate]):
     """What the CV says about the person; never how to reach them."""
+
+    # Declared: DRF drops `allow_blank` from a read-only model field, and "" is stored.
+    location = serializers.ChoiceField(choices=Location.choices, allow_blank=True, read_only=True)
 
     class Meta:
         model = Candidate
@@ -263,9 +267,9 @@ class PlacementStartDateSerializer(serializers.Serializer[object]):
     start_date = serializers.DateField()
 
 
-NEEDS_LEFT_DATE = "Say the last day they worked."
-NEEDS_LEFT_REASON = "Say why they left."
-NEEDS_LEFT_NOTE = "Say what happened."
+NEEDS_LEFT_DATE = coded("Say the last day they worked.", "left_date_required")
+NEEDS_LEFT_REASON = coded("Say why they left.", "left_reason_required")
+NEEDS_LEFT_NOTE = coded("Say what happened.", "left_note_required")
 
 
 class PlacementReportSerializer(serializers.Serializer[object]):
@@ -434,8 +438,8 @@ class RevertSerializer(serializers.Serializer[object]):
     action_id = serializers.UUIDField()
 
 
-ARCHIVE_NEEDS_REASON = "Say why you are archiving this candidate."
-ENDS_BEFORE_START = "The interview must end after it starts."
+ARCHIVE_NEEDS_REASON = coded("Say why you are archiving this candidate.", "archive_reason_required")
+ENDS_BEFORE_START = coded("The interview must end after it starts.", "interview_time_order")
 
 
 class ArchiveSerializer(serializers.Serializer[object]):
@@ -450,8 +454,8 @@ class ArchiveSerializer(serializers.Serializer[object]):
 
 
 OFFER_DEADLINE_MAX_DAYS = 60
-OFFER_DEADLINE_PAST = "The offer deadline cannot be in the past."
-OFFER_DEADLINE_FAR = "The offer deadline must be within 60 days."
+OFFER_DEADLINE_PAST = coded("The offer deadline cannot be in the past.", "offer_deadline_past")
+OFFER_DEADLINE_FAR = coded("The offer deadline must be within 60 days.", "offer_deadline_too_far")
 
 
 class OfferSerializer(serializers.Serializer[object]):
@@ -486,8 +490,8 @@ class InterviewCreateSerializer(serializers.Serializer[object]):
         return attrs
 
 
-PICK_A_TEAMMATE = "Pick a teammate who can see this job."
-DECLINE_NEEDS_REASON = "Say why you are declining."
+PICK_A_TEAMMATE = coded("Pick a teammate who can see this job.", "pick_teammate")
+DECLINE_NEEDS_REASON = coded("Say why you are declining.", "decline_reason_required")
 ONLY_APPROVER = "Only {name} can decide on this request."
 
 
@@ -541,8 +545,8 @@ class WaitingApprovalSerializer(serializers.ModelSerializer[ApprovalRequest]):
         return requester_name(approval)
 
 
-EMPTY_NOTE = "Write something before you save the note."
-NOT_YOUR_NOTE = "You can only delete your own notes."
+EMPTY_NOTE = coded("Write something before you save the note.", "note_empty")
+NOT_YOUR_NOTE = coded("You can only delete your own notes.", "not_your_note")
 
 
 class CandidateNoteSerializer(serializers.ModelSerializer[CandidateNote]):
@@ -599,7 +603,7 @@ class FeedbackWriteSerializer(serializers.Serializer[object]):
     )
 
 
-EMPTY_DISCUSSION = "Type a message."
+EMPTY_DISCUSSION = coded("Type a message.", "discussion_empty")
 
 
 class DiscussionMessageCreateSerializer(serializers.Serializer[object]):

@@ -6,7 +6,9 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.chat.models import Channel
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import BountyType, JobAssignment, JobStatus
+from apps.jobs.serializers import MarketplaceCompanySerializer
 from apps.jobs.tests.factories import JobFactory
 from apps.recruiters.models import RecruiterProfile
 
@@ -56,6 +58,7 @@ def test_marketplace_shows_the_commission_not_the_bounty(
     assert (detail["commission_estimate"], detail["commission_is_exact"]) == ("36000000", False)
     for body in (*rows.values(), detail):
         assert not {"bounty_type", "bounty_pct", "bounty_amount"} & set(body)
+        assert set(body["company"]) == set(MarketplaceCompanySerializer().fields)
 
 
 def test_join_leave_rejoin_keeps_one_assignment_and_opens_no_channel(
@@ -92,7 +95,9 @@ def test_pending_recruiter_is_refused(
 ) -> None:
     response = client_for(pending_recruiter_user).get(JOBS)
     assert response.status_code == 403
-    assert response.json() == {"detail": "Your recruiter profile is waiting for review."}
+    assert plain_errors(response.json()) == {
+        "detail": "Your recruiter profile is waiting for review."
+    }
 
 
 def test_closed_job_is_hidden_even_if_joined(

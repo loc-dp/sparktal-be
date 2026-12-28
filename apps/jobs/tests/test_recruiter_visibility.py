@@ -25,6 +25,7 @@ from apps.accounts.tests.factories import UserFactory
 from apps.candidates.models import Application
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
 from apps.chat.models import Channel
+from apps.core.testing.errors import plain_errors
 from apps.core.testing.pdf import make_pdf
 from apps.jobs import distribution
 from apps.jobs.access import (
@@ -145,7 +146,7 @@ def test_submit_on_a_marketplace_job_not_yet_joined_is_403(
     )
 
     assert (checked.status_code, submitted.status_code) == (403, 403)
-    assert checked.json() == {"detail": NOT_JOINED}
+    assert plain_errors(checked.json()) == {"detail": NOT_JOINED}
     assert not Application.objects.filter(job=job).exists()
 
 
@@ -179,7 +180,7 @@ def test_submit_on_a_joined_job_that_is_no_longer_live_is_403(
     )
 
     assert (checked.status_code, submitted.status_code) == (403, 403)
-    assert checked.json() == {"detail": NOT_OPEN}
+    assert plain_errors(checked.json()) == {"detail": NOT_OPEN}
     assert not Application.objects.filter(job=job).exists()
 
 

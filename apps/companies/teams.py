@@ -6,15 +6,18 @@ from django.db.models import QuerySet
 from rest_framework.exceptions import ValidationError
 
 from apps.companies.access import lock_company
-from apps.companies.members import MemberRuleError
+from apps.companies.members import TEAM_FOREIGN, MemberRuleError
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
+from apps.core.errors import coded
 from apps.jobs.models import Job
 
 TEAM_ROLES = frozenset({CompanyRole.HIRING_MANAGER, CompanyRole.TALENT_ACQUISITION})
 
-NAME_TAKEN = "A team with this name already exists."
-NAME_LENGTH = "Give the team a name of 1 to 60 characters."
-TEAM_HAS_JOBS = "This team still has jobs. Rename it instead."
+NAME_TAKEN = coded("A team with this name already exists.", "team_name_taken")
+NAME_LENGTH = coded("Give the team a name of 1 to 60 characters.", "team_name_length")
+TEAM_HAS_JOBS = coded("This team still has jobs. Rename it instead.", "team_has_jobs")
+TEAM_NOT_EMPTY = coded("Move everyone out of this team first.", "team_not_empty")
+TEAM_CHOICE_CONFLICT = coded("Pick a team or name a new one, not both.", "team_choice_conflict")
 
 
 def _clean_name(company: Company, name: str, *, exclude: Team | None = None) -> str:
@@ -60,7 +63,7 @@ def delete_team(team: Team) -> None:
     if locked is None:
         return
     if CompanyMembership.objects.filter(team=locked).exists():
-        raise MemberRuleError("Move everyone out of this team first.")
+        raise MemberRuleError(TEAM_NOT_EMPTY)
     if jobs_listing([locked]).exists():
         raise MemberRuleError(TEAM_HAS_JOBS)
     locked.delete()
@@ -78,12 +81,12 @@ def resolve_team(
     company: Company, *, team_id: UUID | None, new_team_name: str | None
 ) -> Team | None:
     if team_id is not None and new_team_name is not None:
-        raise ValidationError({"team": ["Pick a team or name a new one, not both."]})
+        raise ValidationError({"team": [TEAM_CHOICE_CONFLICT]})
     if new_team_name is not None:
         return create_team(company, new_team_name)
     if team_id is None:
         return None
     team = Team.objects.filter(company=company, pk=team_id).first()
     if team is None:
-        raise ValidationError({"team": ["Pick a team from your company."]})
+        raise ValidationError({"team": [TEAM_FOREIGN]})
     return team

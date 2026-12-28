@@ -4,10 +4,13 @@ from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 
 from apps.accounts.models import User
+from apps.core.errors import coded
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
-WAITING_MESSAGE = "Your recruiter profile is waiting for review."
-NOT_A_RECRUITER_MESSAGE = "This area is for recruiter accounts."
+WAITING_MESSAGE = coded("Your recruiter profile is waiting for review.", "recruiter_pending_review")
+NOT_A_RECRUITER_MESSAGE = coded(
+    "This area is for recruiter accounts.", "recruiter_account_required"
+)
 
 
 def recruiter_profile_of(user: User | Any) -> RecruiterProfile | None:

@@ -4,10 +4,11 @@ from typing import Any
 from uuid import UUID
 
 from django.utils import timezone
-from phonenumber_field.serializerfields import PhoneNumberField
 from rest_framework import serializers
 
 from apps.companies.models import Company
+from apps.core.errors import coded
+from apps.core.fields import PhoneField
 from apps.hiring.models import Placement
 from apps.hiring.serializers import CompanyPlacementSerializer, RecruiterPlacementSerializer
 from apps.jobs.bounty import (
@@ -17,15 +18,25 @@ from apps.jobs.bounty import (
     clean_bounty,
 )
 from apps.jobs.distribution import NEEDS_RECRUITER
-from apps.jobs.models import GUARANTEE_DAYS_MAX, BountyType, Job, JobAssignment
+from apps.jobs.models import (
+    GUARANTEE_DAYS_MAX,
+    BountyType,
+    Job,
+    JobAssignment,
+    RoleType,
+    SearchDuration,
+    WorkingHours,
+)
 from apps.jobs.serializers import BRIEF_FIELDS, JobTeamNamesField
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
-UNKNOWN_RECRUITER = "Unknown recruiter."
-PAID_IN_THE_FUTURE = "The payment date cannot be in the future."
+UNKNOWN_RECRUITER = coded("Unknown recruiter.", "unknown_recruiter")
+PAID_IN_THE_FUTURE = coded("The payment date cannot be in the future.", "payment_date_future")
 # `Job.bounty_amount` is numeric(15, 0): whole dong, up to this many digits.
 BOUNTY_AMOUNT_DIGITS = 15
-BOUNTY_AMOUNT_SIZE_MESSAGE = f"Enter a whole amount of up to {BOUNTY_AMOUNT_DIGITS} digits."
+BOUNTY_AMOUNT_SIZE_MESSAGE = coded(
+    f"Enter a whole amount of up to {BOUNTY_AMOUNT_DIGITS} digits.", "bounty_amount_too_large"
+)
 
 
 class OpsCompanyRefSerializer(serializers.ModelSerializer[Company]):
@@ -143,7 +154,7 @@ class OpsRecruiterCreateSerializer(serializers.Serializer[dict[str, Any]]):
     full_name = serializers.CharField(max_length=120)
     nickname = serializers.CharField(max_length=60)
     # Checked like the admin form checks it: a number the model's phone field accepts, or blank.
-    phone = PhoneNumberField(required=False, allow_blank=True, default="")
+    phone = PhoneField(required=False, allow_blank=True, default="")
 
 
 class OpsRecruiterRejectSerializer(serializers.Serializer[dict[str, Any]]):
@@ -187,6 +198,14 @@ class OpsJobDetailSerializer(serializers.ModelSerializer[Job]):
     recruiters_working = serializers.IntegerField(read_only=True)
     # The ones on the job first, oldest first, then the ones Sparktal took off.
     assignments = OpsAssignmentSerializer(many=True, read_only=True)
+    # Declared: DRF drops `allow_blank` from a read-only model field, and "" is stored.
+    working_hours = serializers.ChoiceField(
+        choices=WorkingHours.choices, allow_blank=True, read_only=True
+    )
+    role_type = serializers.ChoiceField(choices=RoleType.choices, allow_blank=True, read_only=True)
+    search_duration = serializers.ChoiceField(
+        choices=SearchDuration.choices, allow_blank=True, read_only=True
+    )
 
     class Meta:
         model = Job

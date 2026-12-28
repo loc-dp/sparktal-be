@@ -11,6 +11,7 @@ from apps.accounts.invites import InviteError
 from apps.accounts.models import User, UserKind
 from apps.accounts.tests.factories import UserFactory
 from apps.companies.members import EMAIL_TAKEN
+from apps.core.testing.errors import plain_errors
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 from apps.recruiters.provisioning import INVITE_FAILED
 from apps.recruiters.serializers import NICKNAME_TAKEN
@@ -68,7 +69,7 @@ def test_used_email_is_400_and_creates_nothing(staff_client: APIClient) -> None:
     response = create(staff_client, email="Linh@Example.com")
 
     assert response.status_code == 400
-    assert response.json() == {"email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"email": [EMAIL_TAKEN]}
     assert counts() == before
     assert mail.outbox == []
 
@@ -80,7 +81,7 @@ def test_used_nickname_is_400(staff_client: APIClient) -> None:
     response = create(staff_client)
 
     assert response.status_code == 400
-    assert response.json() == {"nickname": [NICKNAME_TAKEN]}
+    assert plain_errors(response.json()) == {"nickname": [NICKNAME_TAKEN]}
     assert counts() == before
     assert mail.outbox == []
 
@@ -97,7 +98,7 @@ def test_too_long_values_are_400_keyed_by_field(
     response = create(staff_client, **{field: value})
 
     assert response.status_code == 400
-    assert list(response.json()) == [field]
+    assert list(plain_errors(response.json())) == [field]
     assert counts() == before
 
 
@@ -107,7 +108,7 @@ def test_a_phone_that_is_not_a_number_is_400(staff_client: APIClient) -> None:
     response = create(staff_client, phone="not a phone")
 
     assert response.status_code == 400
-    assert list(response.json()) == ["phone"]
+    assert list(plain_errors(response.json())) == ["phone"]
     assert counts() == before
 
 
@@ -123,7 +124,7 @@ def test_mail_failure_is_502_and_creates_nothing(
     response = create(staff_client)
 
     assert response.status_code == 502
-    assert response.json() == {"detail": INVITE_FAILED}
+    assert plain_errors(response.json()) == {"detail": INVITE_FAILED}
     assert INVITE_FAILED == "The invite email could not be sent. Nothing was created."
     assert counts() == before
     assert not User.objects.filter(email="linh@example.com").exists()

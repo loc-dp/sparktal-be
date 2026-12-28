@@ -20,6 +20,7 @@ from apps.companies.members import (
 )
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
 from apps.companies.tests.factories import CompanyMembershipFactory, TeamFactory
+from apps.core.testing.errors import plain_errors
 
 pytestmark = pytest.mark.django_db
 
@@ -147,7 +148,7 @@ def test_losing_the_race_for_a_new_address_is_a_400_not_a_500(
     response = invite(client_for(company_admin))
 
     assert response.status_code == 400
-    assert response.json() == {"email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"email": [EMAIL_TAKEN]}
     assert mail.outbox == []
     assert User.objects.count() == users
     assert CompanyMembership.objects.count() == memberships
@@ -496,7 +497,7 @@ def test_beside_a_locked_admin_the_last_unlocked_one_cannot_step_down(
 
     # A locked admin cannot manage the company, so they do not count as the admin left behind.
     assert demoted.status_code == 400
-    assert demoted.json() == {"detail": LAST_ADMIN}
+    assert plain_errors(demoted.json()) == {"detail": LAST_ADMIN}
     company_admin.membership.refresh_from_db()
     assert company_admin.membership.role == CompanyRole.ADMIN
     assert not Team.objects.filter(name="Platform").exists()

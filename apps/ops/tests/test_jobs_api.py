@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from apps.candidates.tests.factories import ApplicationFactory
 from apps.companies.models import Company, Team
 from apps.companies.tests.factories import CompanyFactory, OfficeFactory, TeamFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.serializers import MarketplaceJobSerializer
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
@@ -630,7 +631,7 @@ def test_distribute_rejects_bad_bounty(
     response = staff_client.post(f"{detail_url(job)}/distribute", body, format="json")
 
     assert response.status_code == 400
-    assert response.json() == {field: [message]}
+    assert plain_errors(response.json()) == {field: [message]}
     # Still waiting, bounty as it was, and nobody was assigned.
     job.refresh_from_db()
     assert job.status == JobStatus.PENDING
@@ -645,7 +646,7 @@ def test_distribute_rejects_pct_31_as_the_brief_says(staff_client: APIClient) ->
     response = distribute(staff_client, job, bounty_pct=31)
 
     assert response.status_code == 400
-    assert response.json() == {"bounty_pct": [PCT_RANGE]}
+    assert plain_errors(response.json()) == {"bounty_pct": [PCT_RANGE]}
 
 
 @pytest.mark.parametrize("payload", [{"recruiter_ids": []}, {"recruiter_ids": None}, None])
@@ -666,7 +667,7 @@ def test_distribute_without_recruiters_is_400(
     expected = [NEEDS_RECRUITER]
     if payload == {"recruiter_ids": None}:
         expected = ["This field may not be null."]
-    assert response.json() == {"recruiter_ids": expected}
+    assert plain_errors(response.json()) == {"recruiter_ids": expected}
     job.refresh_from_db()
     assert job.status == JobStatus.PENDING
     assert job.bounty_pct == 12
@@ -728,7 +729,7 @@ def test_distribute_unknown_recruiter(staff_client: APIClient, kind: str) -> Non
     response = distribute(staff_client, job, recruiter_ids=[str(good.pk), bad])
 
     assert response.status_code == 400
-    assert response.json() == {"recruiter_ids": [UNKNOWN_RECRUITER]}
+    assert plain_errors(response.json()) == {"recruiter_ids": [UNKNOWN_RECRUITER]}
     job.refresh_from_db()
     assert job.status == JobStatus.PENDING
     assert job.bounty_type is None
@@ -747,7 +748,8 @@ def test_distribute_rejects_malformed_input(
     response = distribute(staff_client, job, **payload)
 
     assert response.status_code == 400
-    assert set(response.json()) <= {"on_marketplace", "recruiter_ids"}
+    fields = {name.split(".")[0] for name in plain_errors(response.json())}
+    assert fields <= {"on_marketplace", "recruiter_ids"}
     job.refresh_from_db()
     assert job.status == JobStatus.PENDING
 
@@ -817,7 +819,7 @@ def test_bounty_update_rejects_bad_bounty(
     response = put_bounty(staff_client, job, payload)
 
     assert response.status_code == 400
-    assert response.json() == {field: [message]}
+    assert plain_errors(response.json()) == {field: [message]}
     job.refresh_from_db()
     assert (job.bounty_type, job.bounty_pct, job.bounty_amount) == ("pct", 18, None)
 
@@ -963,7 +965,7 @@ def test_assign_needs_a_recruiter(staff_client: APIClient, recruiter_ids: list[s
     response = staff_client.post(f"{detail_url(job)}/assignments", body, format="json")
 
     assert response.status_code == 400
-    assert response.json() == {"recruiter_ids": [NEEDS_RECRUITER]}
+    assert plain_errors(response.json()) == {"recruiter_ids": [NEEDS_RECRUITER]}
 
 
 @pytest.mark.parametrize("kind", ["unknown", "pending", "rejected"])
@@ -977,7 +979,7 @@ def test_assign_unknown_recruiter(staff_client: APIClient, kind: str) -> None:
     response = assign(staff_client, job, [str(good.pk), bad])
 
     assert response.status_code == 400
-    assert response.json() == {"recruiter_ids": [UNKNOWN_RECRUITER]}
+    assert plain_errors(response.json()) == {"recruiter_ids": [UNKNOWN_RECRUITER]}
     assert not JobAssignment.objects.exists()
 
 
@@ -1193,7 +1195,7 @@ def test_channels_reject_malformed_input(staff_client: APIClient, payload: dict[
     response = patch_channels(staff_client, job, payload)
 
     assert response.status_code == 400
-    assert set(response.json()) == {"on_marketplace"}
+    assert set(plain_errors(response.json())) == {"on_marketplace"}
 
 
 @pytest.mark.usefixtures("marketplace_on")

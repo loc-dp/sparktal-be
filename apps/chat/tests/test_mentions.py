@@ -7,6 +7,7 @@ import pytest
 from apps.accounts.models import User
 from apps.candidates.models import Application
 from apps.chat.models import Channel, Message
+from apps.core.testing.errors import plain_errors
 from apps.notifications.models import Notification
 
 pytestmark = pytest.mark.django_db
@@ -39,7 +40,7 @@ def test_mention_validation(
     for stranger in (company_hm, other_company_admin):
         response = post(client, thread, "@x", mentions=[stranger])
         assert response.status_code == 400
-        assert response.json() == {
+        assert plain_errors(response.json()) == {
             "mentions": ["You can only mention people who can see this job."]
         }
     # One bad id in the list fails the whole message; nothing is stored.
@@ -212,7 +213,9 @@ def test_mentions_on_the_candidate_discussion_endpoint(
 
     refused = client.post(url, {"body": "x", "mentions": [str(company_hm.pk)]}, format="json")
     assert refused.status_code == 400
-    assert refused.json() == {"mentions": ["You can only mention people who can see this job."]}
+    assert plain_errors(refused.json()) == {
+        "mentions": ["You can only mention people who can see this job."]
+    }
 
     with django_capture_on_commit_callbacks(execute=True):
         ok = client.post(url, {"body": "ping", "mentions": [str(company_admin.pk)]}, format="json")

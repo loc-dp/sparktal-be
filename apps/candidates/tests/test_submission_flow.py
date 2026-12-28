@@ -12,6 +12,7 @@ from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
 from apps.chat.models import Channel, MessageKind
 from apps.companies.tests.factories import CompanyFactory
+from apps.core.testing.errors import plain_errors
 from apps.core.testing.pdf import make_pdf
 from apps.jobs.models import JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobFactory
@@ -184,7 +185,7 @@ def test_submission_permissions(
     joined_job.save(update_fields=["status"])
     refused = recruiter_client.post(check, {"candidate_id": str(candidate.pk)}, format="json")
     assert refused.status_code == 403
-    assert refused.json() == {"detail": NOT_OPEN}
+    assert plain_errors(refused.json()) == {"detail": NOT_OPEN}
 
 
 def test_removed_recruiter_cannot_submit(
@@ -203,8 +204,8 @@ def test_removed_recruiter_cannot_submit(
     checked, submitted = post_both(recruiter_client, joined_job, candidate)
 
     assert (checked.status_code, submitted.status_code) == (403, 403)
-    assert checked.json() == {"detail": NOT_ASSIGNED}
-    assert submitted.json() == {"detail": NOT_ASSIGNED}
+    assert plain_errors(checked.json()) == {"detail": NOT_ASSIGNED}
+    assert plain_errors(submitted.json()) == {"detail": NOT_ASSIGNED}
     assert Application.objects.filter(job=joined_job).count() == 1
 
 
@@ -225,7 +226,7 @@ def test_removed_recruiter_on_a_closed_job_is_told_they_are_not_assigned(
 
     checked, _ = post_both(recruiter_client, joined_job, candidate)
 
-    assert (checked.status_code, checked.json()) == (403, {"detail": NOT_ASSIGNED})
+    assert (checked.status_code, plain_errors(checked.json())) == (403, {"detail": NOT_ASSIGNED})
 
 
 def test_unassigned_job_submit_is_404(
@@ -265,7 +266,7 @@ def test_marketplace_job_not_yet_joined_is_403_only_with_the_marketplace_on(
     settings.MARKETPLACE_ENABLED = True
     checked, submitted = post_both(recruiter_client, listed, candidate)
     assert (checked.status_code, submitted.status_code) == (403, 403)
-    assert checked.json() == {"detail": NOT_JOINED}
+    assert plain_errors(checked.json()) == {"detail": NOT_JOINED}
     assert not Application.objects.filter(job=listed).exists()
 
 
@@ -369,4 +370,4 @@ def test_list_filters_by_candidate(
 def test_malformed_candidate_filter_is_400(recruiter_client: Any) -> None:
     response = recruiter_client.get("/api/v1/recruiters/me/submissions", {"candidate": "nope"})
     assert response.status_code == 400
-    assert response.json() == {"candidate": ["Not a valid candidate id."]}
+    assert plain_errors(response.json()) == {"candidate": ["Not a valid candidate id."]}

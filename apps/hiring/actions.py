@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application
+from apps.core.errors import coded
 from apps.hiring.history import REVERT_REASON
 from apps.hiring.models import StageAction, StageActionKind
 from apps.notifications.services import retract
@@ -22,7 +23,10 @@ REVERT_WINDOW = timedelta(minutes=10)
 REVERTIBLE = frozenset(
     {StageActionKind.MOVE_FORWARD, StageActionKind.OFFER, StageActionKind.ARCHIVE}
 )
-CANNOT_REVERT = "This change can no longer be undone. Refresh to see where the candidate is now."
+CANNOT_REVERT = coded(
+    "This change can no longer be undone. Refresh to see where the candidate is now.",
+    "cannot_revert",
+)
 
 
 class Snapshot(TypedDict):

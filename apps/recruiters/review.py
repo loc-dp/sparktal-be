@@ -12,16 +12,19 @@ from rest_framework.exceptions import APIException, ValidationError
 from apps.accounts.models import User
 from apps.accounts.sessions import end_sessions
 from apps.chat.events import close_sockets
+from apps.core.errors import coded
 from apps.recruiters.emails import send_review_result
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
-NEEDS_NOTE = "Tell them why."
+NEEDS_NOTE = coded("Tell them why.", "note_required")
+ALREADY_APPROVED = coded("This recruiter is already approved.", "recruiter_already_approved")
+ALREADY_REJECTED = coded("This recruiter is already rejected.", "recruiter_already_rejected")
 
 
 class ReviewError(APIException):
     status_code = 400
-    default_code = "review"
-    default_detail = "This recruiter can't be reviewed that way."
+    default_code = "review_refused"
+    default_detail = coded("This recruiter can't be reviewed that way.", "review_refused")
 
 
 def _locked(profile: RecruiterProfile) -> RecruiterProfile:
@@ -42,9 +45,7 @@ def approve_recruiter(profile: RecruiterProfile, *, by: User) -> RecruiterProfil
     is saved. Returns the profile as saved."""
     locked = _locked(profile)
     if locked.status == RecruiterStatus.APPROVED:
-        raise ReviewError(
-            {"detail": "This recruiter is already approved.", "code": "recruiter_already_approved"}
-        )
+        raise ReviewError(ALREADY_APPROVED)
     locked.approve(by)
     transaction.on_commit(lambda: send_review_result(locked))
     return locked
@@ -58,9 +59,7 @@ def reject_recruiter(profile: RecruiterProfile, *, by: User, note: str) -> Recru
         raise ValidationError({"note": [NEEDS_NOTE]})
     locked = _locked(profile)
     if locked.status == RecruiterStatus.REJECTED:
-        raise ReviewError(
-            {"detail": "This recruiter is already rejected.", "code": "recruiter_already_rejected"}
-        )
+        raise ReviewError(ALREADY_REJECTED)
     locked.reject(by, note)
     # A rejected recruiter is out now: their sessions end here, and their open chat sockets close
     # once the rejection is saved (best effort: the rejection stands if the channel layer is down).

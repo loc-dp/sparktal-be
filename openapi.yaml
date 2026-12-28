@@ -25,6 +25,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/approval-requests:
     post:
       operationId: applications_approval_requests_create
@@ -58,6 +64,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/approvers:
     get:
       operationId: applications_approvers_list
@@ -81,6 +93,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Teammate'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/archive:
     post:
       operationId: applications_archive_create
@@ -117,6 +135,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/cv:
     get:
       operationId: applications_cv_retrieve
@@ -140,6 +164,12 @@ paths:
                 type: string
                 format: binary
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/cv/inline:
     get:
       operationId: applications_cv_inline_retrieve
@@ -164,6 +194,12 @@ paths:
                 type: string
                 format: binary
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/cv/text:
     get:
       operationId: applications_cv_text_retrieve
@@ -187,6 +223,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CvText'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/duplicate-review:
     post:
       operationId: applications_duplicate_review_create
@@ -210,6 +252,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/feedback:
     get:
       operationId: applications_feedback_list
@@ -233,6 +281,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Feedback'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/hire:
     post:
       operationId: applications_hire_create
@@ -269,6 +323,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/interviews:
     post:
       operationId: applications_interviews_create
@@ -302,6 +362,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/messages:
     get:
       operationId: applications_messages_list
@@ -336,6 +402,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DiscussionPage'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: applications_messages_create
       description: The candidate's chat thread seen from the candidate, with its id.
@@ -370,6 +442,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Message'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/move-forward:
     post:
       operationId: applications_move_forward_create
@@ -394,6 +472,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/notes:
     get:
       operationId: applications_notes_list
@@ -417,6 +501,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/CandidateNote'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: applications_notes_create
       parameters:
@@ -449,6 +539,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CandidateNote'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/offer:
     post:
       operationId: applications_offer_create
@@ -484,6 +580,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/{id}/revert:
     post:
       operationId: applications_revert_create
@@ -518,6 +620,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/review-queue:
     get:
       operationId: applications_review_queue_list
@@ -550,6 +658,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/ReviewItem'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/applications/review-queue/count:
     get:
       operationId: applications_review_queue_count_retrieve
@@ -564,6 +678,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReviewCount'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/approval-requests/{id}/decision:
     post:
       operationId: approval_requests_decision_create
@@ -597,6 +717,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/approval-requests/waiting:
     get:
       operationId: approval_requests_waiting_list
@@ -615,6 +741,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/WaitingApproval'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/candidates:
     get:
       operationId: candidates_list
@@ -669,6 +801,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedCandidateList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: candidates_create
       tags:
@@ -694,6 +832,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Candidate'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/candidates/{id}:
     get:
       operationId: candidates_retrieve
@@ -715,6 +859,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Candidate'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     patch:
       operationId: candidates_partial_update
       parameters:
@@ -746,6 +896,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Candidate'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: candidates_destroy
       parameters:
@@ -762,6 +918,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/candidates/{id}/cv:
     get:
       operationId: candidates_cv_retrieve
@@ -784,6 +946,12 @@ paths:
                 type: string
                 format: binary
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     put:
       operationId: candidates_cv_upload
       parameters:
@@ -810,6 +978,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Candidate'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/candidates/matches:
     post:
       operationId: candidates_matches
@@ -841,6 +1015,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Candidate'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/change-requests/{id}/approve:
     post:
       operationId: change_requests_approve_create
@@ -864,6 +1044,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChangeRequest'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/change-requests/{id}/reject:
     post:
       operationId: change_requests_reject_create
@@ -898,6 +1084,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChangeRequest'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/change-requests/{id}/withdraw:
     post:
       operationId: change_requests_withdraw_create
@@ -921,6 +1113,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChangeRequest'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/chat/channels:
     get:
       operationId: chat_channels_list
@@ -940,6 +1138,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Channel'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/chat/channels/{id}:
     get:
       operationId: chat_channels_retrieve
@@ -962,6 +1166,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Channel'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/chat/channels/{id}/mentionable:
     get:
       operationId: chat_channels_mentionable_list
@@ -988,6 +1198,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Mentionable'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/chat/channels/{id}/messages:
     get:
       operationId: chat_channels_messages_list
@@ -1020,6 +1236,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessagePage'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: chat_channels_messages_create
       parameters:
@@ -1045,6 +1267,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Message'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/chat/channels/{id}/read:
     post:
       operationId: chat_channels_read_create
@@ -1077,6 +1305,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReadResult'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/chat/messages/{id}/attachment:
     get:
       operationId: chat_messages_attachment_retrieve
@@ -1099,6 +1333,12 @@ paths:
                 type: string
                 format: binary
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company:
     get:
       operationId: company_retrieve
@@ -1113,6 +1353,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Company'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     patch:
       operationId: company_partial_update
       tags:
@@ -1137,6 +1383,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Company'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/banner:
     put:
       operationId: company_banner_update
@@ -1162,6 +1414,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Company'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: company_banner_destroy
       tags:
@@ -1171,6 +1429,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/change-requests:
     get:
       operationId: company_change_requests_list
@@ -1199,6 +1463,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedChangeRequestList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/complete:
     post:
       operationId: company_complete_create
@@ -1213,6 +1483,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Company'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/home:
     get:
       operationId: company_home_retrieve
@@ -1227,6 +1503,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyHome'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/logo:
     put:
       operationId: company_logo_update
@@ -1252,6 +1534,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Company'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: company_logo_destroy
       tags:
@@ -1261,6 +1549,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/members:
     get:
       operationId: company_members_list
@@ -1277,6 +1571,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: company_members_create
       tags:
@@ -1302,6 +1602,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/members/{id}:
     patch:
       operationId: company_member_partial_update
@@ -1334,6 +1646,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: company_member_destroy
       parameters:
@@ -1350,6 +1668,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/members/{id}/resend-invite:
     post:
       operationId: company_member_resend_invite_create
@@ -1367,6 +1691,18 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/placements:
     get:
       operationId: company_placements_list
@@ -1413,6 +1749,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedCompanyPlacementList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/queue:
     get:
       operationId: company_queue_retrieve
@@ -1429,6 +1771,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyQueue'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/talent-pool:
     get:
       operationId: company_talent_pool_list
@@ -1478,6 +1826,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedCompanyPoolEntryList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/teams:
     get:
       operationId: company_teams_list
@@ -1494,6 +1848,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Team'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: company_teams_create
       tags:
@@ -1519,6 +1879,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Team'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/company/teams/{id}:
     patch:
       operationId: company_team_partial_update
@@ -1551,6 +1917,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Team'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: company_team_destroy
       parameters:
@@ -1567,6 +1939,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/csrf:
     get:
       operationId: csrf_retrieve
@@ -1599,6 +1977,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CvExport'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/cv-exports/{id}/download:
     get:
       operationId: cv_exports_download_retrieve
@@ -1621,6 +2005,12 @@ paths:
                 type: string
                 format: binary
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/cv-parses:
     post:
       operationId: cv_parses_create
@@ -1641,6 +2031,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CvParse'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/cv-parses/{id}:
     get:
       operationId: cv_parses_retrieve
@@ -1662,6 +2058,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CvParse'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/health:
     get:
       operationId: health_retrieve
@@ -1711,6 +2113,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Feedback'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jd-parses:
     post:
       operationId: jd_parses_create
@@ -1731,6 +2139,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/JdParse'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '503':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jd-parses/{id}:
     get:
       operationId: jd_parses_retrieve
@@ -1753,6 +2173,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JdParse'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jd-parses/availability:
     get:
       operationId: jd_parses_availability_retrieve
@@ -1769,6 +2195,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JdParseAvailability'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/job-comments/{id}:
     delete:
       operationId: job_comments_destroy
@@ -1788,6 +2220,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/job-comments/{id}/hide:
     post:
       operationId: job_comments_hide_create
@@ -1807,6 +2245,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs:
     get:
       operationId: jobs_list
@@ -1870,6 +2314,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedJobListItemList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: jobs_create
       tags:
@@ -1895,6 +2345,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{job_id}/applications:
     get:
       operationId: jobs_applications_list
@@ -1945,6 +2401,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedApplicationListList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{job_id}/cv-exports:
     post:
       operationId: jobs_cv_exports_create
@@ -1977,6 +2439,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CvExport'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{job_id}/submissions:
     post:
       operationId: jobs_submissions_create
@@ -2004,6 +2472,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SubmissionResult'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{job_id}/submissions/check:
     post:
       operationId: jobs_submissions_check_create
@@ -2037,6 +2511,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/DuplicateCheckResult'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}:
     get:
       operationId: jobs_retrieve
@@ -2058,6 +2538,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     patch:
       operationId: jobs_partial_update
       parameters:
@@ -2089,6 +2575,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: jobs_destroy
       parameters:
@@ -2105,6 +2597,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/change-requests:
     get:
       operationId: jobs_change_requests_list
@@ -2153,6 +2651,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedChangeRequestList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: jobs_change_requests_create
       description: Propose an edit, close, reopen or delete of the job to the company
@@ -2187,6 +2691,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChangeRequest'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/close:
     post:
       operationId: jobs_close_create
@@ -2210,6 +2720,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/comments:
     get:
       operationId: jobs_comments_list
@@ -2234,6 +2750,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobCommentThread'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: jobs_comments_create
       description: |-
@@ -2269,6 +2791,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobComment'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/overview:
     get:
       operationId: jobs_overview_retrieve
@@ -2291,6 +2819,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobOverview'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/pipeline:
     get:
       operationId: jobs_pipeline_retrieve
@@ -2314,6 +2848,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Pipeline'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/post:
     post:
       operationId: jobs_post_create
@@ -2337,6 +2877,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/reopen:
     post:
       operationId: jobs_reopen_create
@@ -2360,6 +2906,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/submit:
     post:
       operationId: jobs_submit_create
@@ -2383,6 +2935,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/{id}/withdraw:
     post:
       operationId: jobs_withdraw_create
@@ -2406,6 +2964,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/jobs/counts:
     get:
       operationId: jobs_counts_retrieve
@@ -2420,6 +2984,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobCounts'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/marketplace/jobs:
     get:
       operationId: marketplace_jobs_list
@@ -2515,6 +3085,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedMarketplaceJobListItemList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/marketplace/jobs/{id}:
     get:
       operationId: marketplace_jobs_retrieve
@@ -2536,6 +3112,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/MarketplaceJob'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/marketplace/jobs/{id}/join:
     post:
       operationId: marketplace_jobs_join_create
@@ -2557,6 +3139,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/JoinResult'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/marketplace/jobs/{id}/leave:
     post:
       operationId: marketplace_jobs_leave_create
@@ -2578,6 +3166,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/LeaveResult'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/me:
     get:
       operationId: me_retrieve
@@ -2592,6 +3186,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Me'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/notes/{id}:
     delete:
       operationId: notes_destroy
@@ -2609,6 +3209,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/notifications:
     get:
       operationId: notifications_list
@@ -2642,6 +3248,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedNotificationList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/notifications/read:
     post:
       operationId: notifications_read_create
@@ -2670,6 +3282,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnreadCount'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/notifications/unread-count:
     get:
       operationId: notifications_unread_count_retrieve
@@ -2684,6 +3302,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnreadCount'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies:
     get:
       operationId: ops_companies_list
@@ -2716,6 +3340,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedOpsCompanyList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: ops_companies_create
       description: Open a company account and email its first admin an invite. Nothing
@@ -2743,6 +3373,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsCompany'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}:
     get:
       operationId: ops_companies_retrieve
@@ -2764,6 +3406,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsCompany'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/members:
     get:
       operationId: ops_company_members_list
@@ -2787,6 +3435,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: ops_company_members_create
       description: Invite a member, an admin included. Nothing is saved unless the
@@ -2821,6 +3475,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/members/{id}:
     patch:
       operationId: ops_company_members_partial_update
@@ -2859,6 +3525,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: ops_company_members_destroy
       parameters:
@@ -2881,6 +3553,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/members/{id}/lock:
     post:
       operationId: ops_company_members_lock_create
@@ -2910,6 +3588,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/members/{id}/resend-invite:
     post:
       operationId: ops_company_members_resend_invite_create
@@ -2933,6 +3617,18 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/members/{id}/unlock:
     post:
       operationId: ops_company_members_unlock_create
@@ -2961,6 +3657,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Member'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/teams:
     get:
       operationId: ops_company_teams_list
@@ -2984,6 +3686,12 @@ paths:
                 items:
                   $ref: '#/components/schemas/Team'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: ops_company_teams_create
       parameters:
@@ -3016,6 +3724,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Team'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/companies/{company_id}/teams/{id}:
     patch:
       operationId: ops_company_teams_partial_update
@@ -3054,6 +3768,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Team'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     delete:
       operationId: ops_company_teams_destroy
       parameters:
@@ -3076,6 +3796,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs:
     get:
       operationId: ops_jobs_list
@@ -3134,6 +3860,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedOpsJobListItemList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs/{id}:
     get:
       operationId: ops_jobs_retrieve
@@ -3155,6 +3887,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsJobDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs/{id}/assignments:
     post:
       operationId: ops_jobs_assignments_create
@@ -3190,6 +3928,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsJobDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs/{id}/assignments/{recruiter_id}:
     delete:
       operationId: ops_jobs_assignments_destroy
@@ -3215,6 +3959,12 @@ paths:
       responses:
         '204':
           description: No response body
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs/{id}/bounty:
     put:
       operationId: ops_jobs_bounty_update
@@ -3250,6 +4000,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsJobDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs/{id}/channels:
     patch:
       operationId: ops_jobs_channels_partial_update
@@ -3284,6 +4040,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsJobDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/jobs/{id}/distribute:
     post:
       operationId: ops_jobs_distribute_create
@@ -3320,6 +4082,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsJobDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/overview:
     get:
       operationId: ops_overview_retrieve
@@ -3334,6 +4102,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsOverview'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/placements:
     get:
       operationId: ops_placements_list
@@ -3385,6 +4159,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedOpsPlacementList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/placements/{id}/mark-paid:
     post:
       operationId: ops_placements_mark_paid_create
@@ -3420,6 +4200,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsPlacement'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/recruiters:
     get:
       operationId: ops_recruiters_list
@@ -3468,6 +4254,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedOpsRecruiterList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     post:
       operationId: ops_recruiters_create
       description: Open a headhunter account, already approved, and email them an
@@ -3495,6 +4287,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsRecruiter'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/recruiters/{id}/approve:
     post:
       operationId: ops_recruiters_approve_create
@@ -3518,6 +4322,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsRecruiter'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/ops/recruiters/{id}/reject:
     post:
       operationId: ops_recruiters_reject_create
@@ -3553,6 +4363,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/OpsRecruiter'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/placements/{id}:
     patch:
       operationId: placements_partial_update
@@ -3585,6 +4401,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyPlacement'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/placements/{id}/report:
     post:
       operationId: placements_report_create
@@ -3619,6 +4441,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyPlacement'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/public/jobs/{share_token}:
     get:
       operationId: public_jobs_retrieve
@@ -3639,6 +4467,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PublicJob'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me:
     get:
       operationId: recruiters_me_retrieve
@@ -3653,6 +4487,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterProfile'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     patch:
       operationId: recruiters_me_partial_update
       tags:
@@ -3677,6 +4517,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterProfile'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/companies/{id}:
     get:
       operationId: recruiters_companies_retrieve
@@ -3700,6 +4546,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterCompany'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/jobs:
     get:
       operationId: recruiters_jobs_list
@@ -3735,6 +4587,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedRecruiterJobList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/jobs/{id}:
     get:
       operationId: recruiters_jobs_retrieve
@@ -3758,6 +4616,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterJobDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/jobs/counts:
     get:
       operationId: recruiters_jobs_counts_retrieve
@@ -3773,6 +4637,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterJobCounts'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/overview:
     get:
       operationId: recruiters_overview_retrieve
@@ -3787,6 +4657,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterOverview'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/placements:
     get:
       operationId: recruiters_me_placements_list
@@ -3803,6 +4679,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RecruiterPlacementList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/submissions:
     get:
       operationId: recruiters_submissions_list
@@ -3852,6 +4734,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedRecruiterSubmissionList'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/submissions/{id}:
     get:
       operationId: recruiters_submissions_retrieve
@@ -3873,6 +4761,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SubmissionDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
     patch:
       operationId: recruiters_submissions_partial_update
       description: |-
@@ -3909,6 +4803,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SubmissionDetail'
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /api/v1/recruiters/me/submissions/{id}/cv:
     get:
       operationId: recruiters_submissions_cv_retrieve
@@ -3932,6 +4832,12 @@ paths:
                 type: string
                 format: binary
           description: ''
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
 components:
   schemas:
     ApplicationActionEnum:
@@ -4274,9 +5180,10 @@ components:
           readOnly: true
           nullable: true
         location:
-          allOf:
-          - $ref: '#/components/schemas/LocationEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LocationEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         is_expat:
           type: boolean
           readOnly: true
@@ -4372,9 +5279,10 @@ components:
           type: string
           readOnly: true
         location:
-          allOf:
-          - $ref: '#/components/schemas/LocationEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LocationEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         languages:
           type: array
           items:
@@ -4660,16 +5568,16 @@ components:
           - $ref: '#/components/schemas/ChannelApplication'
           readOnly: true
         job:
-          type: object
-          additionalProperties: {}
+          allOf:
+          - $ref: '#/components/schemas/ChannelJob'
           readOnly: true
         company:
-          type: object
-          additionalProperties: {}
+          allOf:
+          - $ref: '#/components/schemas/ChannelCompany'
           readOnly: true
         recruiter:
-          type: object
-          additionalProperties: {}
+          allOf:
+          - $ref: '#/components/schemas/ChannelRecruiter'
           readOnly: true
         unread_count:
           type: integer
@@ -4682,10 +5590,11 @@ components:
         last_message_at:
           type: string
           format: date-time
+          readOnly: true
           nullable: true
         last_message:
-          type: object
-          additionalProperties: {}
+          allOf:
+          - $ref: '#/components/schemas/ChannelLastMessage'
           nullable: true
           readOnly: true
       required:
@@ -4695,6 +5604,7 @@ components:
       - id
       - job
       - last_message
+      - last_message_at
       - recruiter
       - unread_count
     ChannelApplication:
@@ -4709,6 +5619,71 @@ components:
       required:
       - candidate_name
       - id
+    ChannelCompany:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - name
+    ChannelJob:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          $ref: '#/components/schemas/JobStatusEnum'
+      required:
+      - id
+      - status
+      - title
+    ChannelLastMessage:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/MessageKindEnum'
+        body:
+          type: string
+        author_id:
+          type: string
+          format: uuid
+          nullable: true
+        author_name:
+          type: string
+        attachment_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - attachment_name
+      - author_id
+      - author_name
+      - body
+      - created_at
+      - id
+      - kind
+    ChannelRecruiter:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+      required:
+      - id
+      - nickname
     Company:
       type: object
       properties:
@@ -5258,6 +6233,255 @@ components:
       - owned_until
       - recruiter_nickname
       - stage
+    ErrorBody:
+      type: object
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          x-error-codes:
+          - about_required
+          - about_too_short
+          - account_locked
+          - address_incomplete
+          - admin_only_proposals
+          - admin_only_team
+          - age_out_of_range
+          - already_submitted
+          - applications_not_in_job
+          - approval_decided
+          - approval_pending
+          - archive_reason_required
+          - authentication_failed
+          - bio_too_long
+          - blank
+          - boolean_syntax
+          - bounty_amount_required
+          - bounty_amount_too_large
+          - bounty_pct_range
+          - bounty_required
+          - bounty_type_required
+          - candidate_in_use
+          - cannot_edit_company_page
+          - cannot_hide_comment
+          - cannot_remove_self
+          - cannot_revert
+          - chat_file_size
+          - chat_file_type
+          - comment_reply_closed
+          - company_location_required
+          - company_name_length
+          - company_name_required
+          - company_type_required
+          - csrf_failed
+          - cv_file_size
+          - cv_file_type
+          - cv_parse_quota
+          - cv_required
+          - decline_reason_required
+          - discussion_empty
+          - distribution_refused
+          - duplicate_review_requested
+          - email_invalid
+          - email_taken
+          - error
+          - expertise_invalid
+          - export_empty
+          - export_expired
+          - export_not_ready
+          - export_rate_limited
+          - facebook_url_invalid
+          - file_content_mismatch
+          - file_too_large
+          - full_name_required
+          - image_too_large
+          - industry_required
+          - interview_time_order
+          - invalid
+          - invalid_choice
+          - invalid_request
+          - invite_email_failed
+          - invite_locked_account
+          - jd_file_size
+          - jd_file_type
+          - jd_parse_quota
+          - jd_parsing_off
+          - job_comments_closed
+          - job_delete_blocked
+          - job_languages_required
+          - job_not_distributed
+          - job_not_live
+          - job_not_open
+          - job_not_posted
+          - job_not_waiting
+          - job_office_required
+          - job_qualifications_required
+          - job_role_type_required
+          - job_roles_required
+          - job_rule
+          - job_title_required
+          - job_why_required
+          - job_work_times_required
+          - job_working_hours_required
+          - last_admin
+          - last_recruiter
+          - leave_window
+          - left_date_required
+          - left_note_required
+          - left_reason_required
+          - linkedin_url_invalid
+          - marketplace_off
+          - max_length
+          - max_value
+          - member_not_found
+          - mention_not_allowed
+          - message_empty
+          - message_too_long
+          - method_not_allowed
+          - min_length
+          - min_value
+          - nickname_invalid
+          - nickname_taken
+          - no_company
+          - no_show_window
+          - not_a_duplicate
+          - not_assigned
+          - not_authenticated
+          - not_found
+          - not_joined
+          - not_payable
+          - not_your_comment
+          - not_your_note
+          - not_yours
+          - note_empty
+          - note_required
+          - notes_job_closed
+          - notes_locked
+          - 'null'
+          - offer_deadline_past
+          - offer_deadline_too_far
+          - office_foreign
+          - office_place_required
+          - only_approver
+          - parse_error
+          - password_already_set
+          - payment_date_future
+          - permission_denied
+          - phone_invalid
+          - pick_teammate
+          - placement_started
+          - private_job_team
+          - profile_rejected
+          - proposal_decided
+          - proposal_empty
+          - proposal_job_changed
+          - recruiter_account_required
+          - recruiter_already_approved
+          - recruiter_already_rejected
+          - recruiter_invite_failed
+          - recruiter_not_approved
+          - recruiter_pending_review
+          - recruiter_required
+          - required
+          - review_refused
+          - salary_negative
+          - salary_range
+          - size_range_required
+          - skill_too_long
+          - staff_only
+          - stage_conflict
+          - start_date_from_today
+          - start_date_out_of_range
+          - team_choice_conflict
+          - team_foreign
+          - team_has_jobs
+          - team_name_length
+          - team_name_taken
+          - team_not_empty
+          - team_not_found
+          - team_pick_required
+          - team_required
+          - team_without_viewer
+          - teams_foreign
+          - text_too_long
+          - throttled
+          - too_many_expertise
+          - too_many_exports
+          - too_many_languages
+          - too_many_offices
+          - too_many_skills
+          - unique
+          - unknown_recruiter
+          - unsupported_image
+          - viewer_not_in_teams
+          - viewer_own_team
+          - website_invalid
+          - work_hours_describe
+          - work_times_incomplete
+          - work_times_order
+          - year_out_of_range
+          - year_required
+          - years_out_of_range
+          x-error-params:
+            about_too_short:
+            - remaining
+            export_rate_limited:
+            - minutes
+            file_content_mismatch:
+            - type
+            file_too_large:
+            - limit
+            - size
+            max_length:
+            - limit
+            max_value:
+            - limit
+            min_length:
+            - limit
+            min_value:
+            - limit
+            only_approver:
+            - name
+            team_without_viewer:
+            - team
+            throttled:
+            - minutes
+            unsupported_image:
+            - name
+            year_out_of_range:
+            - max
+        params:
+          type: object
+          additionalProperties:
+            oneOf:
+            - type: string
+            - type: number
+        fields:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/ErrorItem'
+      required:
+      - detail
+      - code
+    ErrorItem:
+      type: object
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+        params:
+          type: object
+          additionalProperties:
+            oneOf:
+            - type: string
+            - type: number
+      required:
+      - detail
+      - code
     Feedback:
       type: object
       properties:
@@ -5374,11 +6598,11 @@ components:
       type: object
       properties:
         proposal_kind:
-          type: string
+          $ref: '#/components/schemas/ChangeKindEnum'
         proposed_by:
           type: string
         kind:
-          type: string
+          $ref: '#/components/schemas/HomeActionKindEnum'
         title:
           type: string
         detail:
@@ -5390,6 +6614,18 @@ components:
       - href
       - kind
       - title
+    HomeActionKindEnum:
+      enum:
+      - job_submitted
+      - change_request
+      - job_pending
+      - new_applicants
+      type: string
+      description: |-
+        * `job_submitted` - job_submitted
+        * `change_request` - change_request
+        * `job_pending` - job_pending
+        * `new_applicants` - new_applicants
     HomeJobCounts:
       type: object
       properties:
@@ -5418,8 +6654,10 @@ components:
         title:
           type: string
         current_stage:
-          type: string
           nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/StageEnum'
+          - $ref: '#/components/schemas/NullEnum'
         days_open:
           type: integer
         cv_count:
@@ -6375,6 +7613,20 @@ components:
         all:
           type: boolean
           default: false
+    MarketplaceCompany:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        industry:
+          type: string
+      required:
+      - id
+      - industry
+      - name
     MarketplaceJob:
       type: object
       properties:
@@ -6388,9 +7640,8 @@ components:
         function:
           $ref: '#/components/schemas/FunctionEnum'
         company:
-          type: object
-          additionalProperties:
-            type: string
+          allOf:
+          - $ref: '#/components/schemas/MarketplaceCompany'
           readOnly: true
         work_model:
           $ref: '#/components/schemas/WorkModelEnum'
@@ -6536,9 +7787,8 @@ components:
         function:
           $ref: '#/components/schemas/FunctionEnum'
         company:
-          type: object
-          additionalProperties:
-            type: string
+          allOf:
+          - $ref: '#/components/schemas/MarketplaceCompany'
           readOnly: true
         work_model:
           $ref: '#/components/schemas/WorkModelEnum'
@@ -6798,13 +8048,16 @@ components:
         channel:
           type: string
           format: uuid
+          readOnly: true
         application:
           allOf:
           - $ref: '#/components/schemas/MessageApplication'
           nullable: true
           readOnly: true
         kind:
-          $ref: '#/components/schemas/MessageKindEnum'
+          allOf:
+          - $ref: '#/components/schemas/MessageKindEnum'
+          readOnly: true
         author_id:
           type: string
           format: uuid
@@ -6815,35 +8068,41 @@ components:
           readOnly: true
         body:
           type: string
+          readOnly: true
         attachment_name:
           type: string
-          maxLength: 255
+          readOnly: true
         attachment_size:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          readOnly: true
         attachment_url:
           type: string
           nullable: true
           readOnly: true
         quote_source:
           type: string
-          maxLength: 120
+          readOnly: true
         quote_text:
           type: string
-          maxLength: 1000
+          readOnly: true
         created_at:
           type: string
           format: date-time
           readOnly: true
       required:
       - application
+      - attachment_name
+      - attachment_size
       - attachment_url
       - author_id
       - author_name
+      - body
       - channel
       - created_at
       - id
+      - kind
+      - quote_source
+      - quote_text
     MessageApplication:
       type: object
       description: The candidate a message is about, so Chat can link to candidate
@@ -7332,9 +8591,10 @@ components:
           - $ref: '#/components/schemas/PayBasisEnum'
           readOnly: true
         working_hours:
-          allOf:
-          - $ref: '#/components/schemas/WorkingHoursEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/WorkingHoursEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         work_start:
           type: string
           format: time
@@ -7352,17 +8612,19 @@ components:
           type: string
           readOnly: true
         role_type:
-          allOf:
-          - $ref: '#/components/schemas/RoleTypeEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/RoleTypeEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         has_internal_candidate:
           type: boolean
           readOnly: true
           nullable: true
         search_duration:
-          allOf:
-          - $ref: '#/components/schemas/SearchDurationEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/SearchDurationEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         target_start_date:
           type: string
           format: date
@@ -8712,6 +9974,20 @@ components:
       required:
       - id
       - title
+    PublicCompany:
+      type: object
+      properties:
+        name:
+          type: string
+        about:
+          type: string
+        logo_url:
+          type: string
+          nullable: true
+      required:
+      - about
+      - logo_url
+      - name
     PublicJob:
       type: object
       description: 'What anyone with the share link may see: no bounty, no internal
@@ -8800,8 +10076,8 @@ components:
           format: date-time
           nullable: true
         company:
-          type: object
-          additionalProperties: {}
+          allOf:
+          - $ref: '#/components/schemas/PublicCompany'
           readOnly: true
       required:
       - company
@@ -9028,19 +10304,23 @@ components:
           readOnly: true
         title:
           type: string
-          maxLength: 120
+          readOnly: true
         function:
-          $ref: '#/components/schemas/FunctionEnum'
+          allOf:
+          - $ref: '#/components/schemas/FunctionEnum'
+          readOnly: true
         status:
-          $ref: '#/components/schemas/JobStatusEnum'
+          allOf:
+          - $ref: '#/components/schemas/JobStatusEnum'
+          readOnly: true
         company:
-          type: object
-          additionalProperties:
-            type: string
-            nullable: true
+          allOf:
+          - $ref: '#/components/schemas/RecruiterJobCompany'
           readOnly: true
         work_model:
-          $ref: '#/components/schemas/WorkModelEnum'
+          allOf:
+          - $ref: '#/components/schemas/WorkModelEnum'
+          readOnly: true
         location_label:
           type: string
           readOnly: true
@@ -9048,11 +10328,13 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
+          readOnly: true
           nullable: true
         salary_max:
           type: string
           format: decimal
           pattern: ^-?\d{0,15}(?:\.\d{0,0})?$
+          readOnly: true
           nullable: true
         commission_estimate:
           type: string
@@ -9090,20 +10372,42 @@ components:
           nullable: true
         note_for_recruiters:
           type: string
+          readOnly: true
       required:
       - active_count
       - assigned
       - commission_estimate
       - commission_is_exact
       - company
+      - function
       - hired_count
       - id
       - joined_at
       - last_activity_at
       - location_label
+      - note_for_recruiters
       - other_recruiters_count
+      - salary_max
+      - salary_min
+      - status
       - submitted_count
       - title
+      - work_model
+    RecruiterJobCompany:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        logo:
+          type: string
+          nullable: true
+      required:
+      - id
+      - logo
+      - name
     RecruiterJobCounts:
       type: object
       properties:
@@ -9134,10 +10438,8 @@ components:
           - $ref: '#/components/schemas/JobStatusEnum'
           readOnly: true
         company:
-          type: object
-          additionalProperties:
-            type: string
-            nullable: true
+          allOf:
+          - $ref: '#/components/schemas/RecruiterJobDetailCompany'
           readOnly: true
         work_model:
           allOf:
@@ -9198,9 +10500,10 @@ components:
           type: string
           readOnly: true
         working_hours:
-          allOf:
-          - $ref: '#/components/schemas/WorkingHoursEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/WorkingHoursEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         work_start:
           type: string
           format: time
@@ -9218,17 +10521,19 @@ components:
           type: string
           readOnly: true
         role_type:
-          allOf:
-          - $ref: '#/components/schemas/RoleTypeEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/RoleTypeEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         has_internal_candidate:
           type: boolean
           readOnly: true
           nullable: true
         search_duration:
-          allOf:
-          - $ref: '#/components/schemas/SearchDurationEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/SearchDurationEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         target_start_date:
           type: string
           format: date
@@ -9339,6 +10644,24 @@ components:
       - work_start
       - working_hours
       - working_hours_note
+    RecruiterJobDetailCompany:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        industry:
+          type: string
+        logo:
+          type: string
+          nullable: true
+      required:
+      - id
+      - industry
+      - logo
+      - name
     RecruiterOffice:
       type: object
       properties:
@@ -9966,9 +11289,10 @@ components:
           type: string
           readOnly: true
         location:
-          allOf:
-          - $ref: '#/components/schemas/LocationEnum'
           readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LocationEnum'
+          - $ref: '#/components/schemas/BlankEnum'
         languages:
           type: array
           items:

@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory
+from apps.core.testing.errors import plain_errors
 from apps.hiring.models import Placement, PlacementOutcome
 from apps.hiring.placements import (
     LEFT_WINDOW,
@@ -196,7 +197,7 @@ def test_change_start_date_only_before_start(team_world: TeamWorld, client_for: 
     for bad in (today() - timedelta(days=1), today() + timedelta(days=366)):
         response = client.patch(url(starting), {"start_date": str(bad)}, format="json")
         assert response.status_code == 409
-        assert response.json() == {"detail": START_DATE_FROM_TODAY}
+        assert plain_errors(response.json()) == {"detail": START_DATE_FROM_TODAY}
 
     # Once the candidate started, the date is fixed.
     started = placement_on(team_world.job_a, days_from_today=0)
@@ -204,14 +205,14 @@ def test_change_start_date_only_before_start(team_world: TeamWorld, client_for: 
         url(started), {"start_date": str(today() + timedelta(days=2))}, format="json"
     )
     assert response.status_code == 409
-    assert response.json() == {"detail": NOT_STARTING}
+    assert plain_errors(response.json()) == {"detail": NOT_STARTING}
     # And so is a settled one.
     settled = placement_on(team_world.job_a, days_from_today=4, outcome=PlacementOutcome.NO_SHOW)
     response = client.patch(
         url(settled), {"start_date": str(today() + timedelta(days=6))}, format="json"
     )
     assert response.status_code == 409
-    assert response.json() == {"detail": NOT_STARTING}
+    assert plain_errors(response.json()) == {"detail": NOT_STARTING}
 
 
 def test_change_start_date_needs_a_date(team_world: TeamWorld, client_for: ClientFor) -> None:
@@ -236,7 +237,7 @@ def test_report_no_show_on_start_date_ok_after_conflict(
     )
 
     assert late.status_code == 409
-    assert late.json() == {"detail": NO_SHOW_WINDOW}
+    assert plain_errors(late.json()) == {"detail": NO_SHOW_WINDOW}
     day_after.refresh_from_db()
     assert day_after.outcome == ""
     assert ok.status_code == 200
@@ -337,7 +338,7 @@ def test_report_left_needs_date_and_note(
     assert "note" in too_long.json()
     for window in (before_start, in_the_future):
         assert window.status_code == 409
-        assert window.json() == {"detail": LEFT_WINDOW}
+        assert plain_errors(window.json()) == {"detail": LEFT_WINDOW}
     assert ok.status_code == 200
     body = ok.json()
     assert (body["status"], body["outcome"], body["ended_on"]) == ("left", "left", str(left_on))
@@ -357,7 +358,7 @@ def test_report_left_only_during_the_guarantee(
     for placement in (starting, passed):
         response = client.post(url(placement, "/report"), body, format="json")
         assert response.status_code == 409
-        assert response.json() == {"detail": LEFT_WINDOW}
+        assert plain_errors(response.json()) == {"detail": LEFT_WINDOW}
         placement.refresh_from_db()
         assert placement.outcome == ""
 
@@ -396,9 +397,15 @@ def test_report_twice_conflicts(
     again_left = client.post(url(left, "/report"), left_body, format="json")
     flip = client.post(url(left, "/report"), {"outcome": "no_show"}, format="json")
 
-    assert (again_no_show.status_code, again_no_show.json()) == (409, {"detail": NO_SHOW_WINDOW})
-    assert (again_left.status_code, again_left.json()) == (409, {"detail": LEFT_WINDOW})
-    assert (flip.status_code, flip.json()) == (409, {"detail": NO_SHOW_WINDOW})
+    assert (again_no_show.status_code, plain_errors(again_no_show.json())) == (
+        409,
+        {"detail": NO_SHOW_WINDOW},
+    )
+    assert (again_left.status_code, plain_errors(again_left.json())) == (
+        409,
+        {"detail": LEFT_WINDOW},
+    )
+    assert (flip.status_code, plain_errors(flip.json())) == (409, {"detail": NO_SHOW_WINDOW})
     left.refresh_from_db()
     assert left.outcome == PlacementOutcome.LEFT
     assert len(mailoutbox) == sent  # never a second write, never a second email

@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserKind
 from apps.accounts.tests.factories import UserFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile, RecruiterStatus
@@ -339,7 +340,7 @@ def test_reject_needs_note(
         response = reject(staff_client, recruiter, **body)
 
     assert response.status_code == 400
-    assert response.json() == {"note": [TELL_THEM_WHY]}
+    assert plain_errors(response.json()) == {"note": [TELL_THEM_WHY]}
     recruiter.refresh_from_db()
     assert recruiter.status == RecruiterStatus.PENDING
     assert recruiter.reviewed_at is None

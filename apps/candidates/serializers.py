@@ -6,7 +6,6 @@ from datetime import date, timedelta
 from typing import Any, ClassVar
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
@@ -25,6 +24,9 @@ from apps.candidates.models import (
     Stage,
 )
 from apps.candidates.parsing import MAX_YEARS
+from apps.companies.models import Location
+from apps.core.errors import EMAIL_INVALID, PHONE_INVALID, coded
+from apps.core.fields import PhoneField
 from apps.hiring.duplicates import duplicate_owner
 from apps.recruiters.models import RecruiterProfile
 
@@ -138,8 +140,9 @@ CV_PARSE_WINDOW = timedelta(hours=24)
 
 class CvParseQuotaExceeded(APIException):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
-    default_detail = (
-        "You've hit today's CV reading limit. Fill the form in yourself, or try again later."
+    default_detail = coded(
+        "You've hit today's CV reading limit. Fill the form in yourself, or try again later.",
+        "cv_parse_quota",
     )
     default_code = "cv_parse_quota"
 
@@ -182,10 +185,7 @@ class CvParseCreateSerializer(serializers.Serializer[CvParse]):
     file = serializers.FileField(write_only=True)
 
     def validate_file(self, upload: UploadedFile[Any]) -> UploadedFile[Any]:
-        try:
-            validate_cv(upload)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages) from error
+        validate_cv(upload)  # DRF reports Django's ValidationError on the field, code and all
         return upload
 
     def create(self, validated_data: dict[str, Any]) -> CvParse:
@@ -220,10 +220,19 @@ class CvParseCreateSerializer(serializers.Serializer[CvParse]):
 
 MAX_POOL_SKILLS = 20
 MAX_LANGUAGES = 10
-SALARY_NOT_NEGATIVE = "Salary can't be negative."
+SALARY_NOT_NEGATIVE = coded("Salary can't be negative.", "salary_negative")
+FULL_NAME_REQUIRED = coded("Enter the full name", "full_name_required")
+YEARS_OUT_OF_RANGE = coded(f"Up to {MAX_YEARS} years.", "years_out_of_range")
+AGE_OUT_OF_RANGE = coded(
+    f"Enter a date of birth for someone aged {MIN_AGE} to {MAX_AGE}.", "age_out_of_range"
+)
+TOO_MANY_SKILLS = coded(f"Up to {MAX_POOL_SKILLS} skills.", "too_many_skills")
+TOO_MANY_LANGUAGES = coded(f"Up to {MAX_LANGUAGES} languages.", "too_many_languages")
 
 
 class CandidateSerializer(serializers.ModelSerializer[Candidate]):
+    # Declared: DRF drops `allow_blank` from a read-only model field, and "" is stored.
+    location = serializers.ChoiceField(choices=Location.choices, allow_blank=True, read_only=True)
     has_cv = serializers.SerializerMethodField()
     submitted_count = serializers.IntegerField(read_only=True)
 
@@ -258,6 +267,8 @@ class CandidateSerializer(serializers.ModelSerializer[Candidate]):
 
 
 class CandidateWriteSerializer(serializers.ModelSerializer[Candidate]):
+    phone = PhoneField(max_length=128, required=False, allow_blank=True)
+
     class Meta:
         model = Candidate
         fields = (
@@ -280,13 +291,13 @@ class CandidateWriteSerializer(serializers.ModelSerializer[Candidate]):
             "client_note": {"max_length": 4000},
             "full_name": {
                 "error_messages": {
-                    "blank": "Enter the full name",
-                    "required": "Enter the full name",
+                    "blank": FULL_NAME_REQUIRED,
+                    "required": FULL_NAME_REQUIRED,
                 }
             },
             "years_experience": {
                 "max_value": MAX_YEARS,
-                "error_messages": {"max_value": f"Up to {MAX_YEARS} years."},
+                "error_messages": {"max_value": YEARS_OUT_OF_RANGE},
             },
             "current_salary": {
                 "min_value": 0,
@@ -300,19 +311,17 @@ class CandidateWriteSerializer(serializers.ModelSerializer[Candidate]):
 
     def validate_dob(self, value: date | None) -> date | None:
         if value is not None and not is_working_age(value):
-            raise serializers.ValidationError(
-                f"Enter a date of birth for someone aged {MIN_AGE} to {MAX_AGE}."
-            )
+            raise serializers.ValidationError(AGE_OUT_OF_RANGE)
         return value
 
     def validate_skills(self, value: list[str]) -> list[str]:
         if len(value) > MAX_POOL_SKILLS:
-            raise serializers.ValidationError(f"Up to {MAX_POOL_SKILLS} skills.")
+            raise serializers.ValidationError(TOO_MANY_SKILLS)
         return [skill.strip() for skill in value if skill.strip()]
 
     def validate_languages(self, value: list[str]) -> list[str]:
         if len(value) > MAX_LANGUAGES:
-            raise serializers.ValidationError(f"Up to {MAX_LANGUAGES} languages.")
+            raise serializers.ValidationError(TOO_MANY_LANGUAGES)
         return [language.strip() for language in value if language.strip()]
 
     def create(self, validated_data: dict[str, Any]) -> Candidate:
@@ -323,18 +332,28 @@ class CandidateCvSerializer(serializers.Serializer[Candidate]):
     file = serializers.FileField(write_only=True)
 
     def validate_file(self, upload: UploadedFile[Any]) -> UploadedFile[Any]:
-        try:
-            validate_cv(upload)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages) from error
+        validate_cv(upload)  # DRF reports Django's ValidationError on the field, code and all
         return upload
 
 
 class CandidateMatchSerializer(serializers.Serializer[Any]):
     """Who a new profile would be: any one of these can tie it to someone already in the pool."""
 
-    email = serializers.CharField(max_length=254, required=False, allow_blank=True, default="")
-    phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
+    # Any text will do: a half-typed value matches nobody. Only a value that is not text is refused.
+    email = serializers.CharField(
+        max_length=254,
+        required=False,
+        allow_blank=True,
+        default="",
+        error_messages={"invalid": EMAIL_INVALID},
+    )
+    phone = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        default="",
+        error_messages={"invalid": PHONE_INVALID},
+    )
     full_name = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
     dob = serializers.DateField(required=False, allow_null=True, default=None)
 
@@ -362,10 +381,7 @@ class SubmissionCreateSerializer(serializers.Serializer[Any]):
     cv_file = serializers.FileField(required=False)
 
     def validate_cv_file(self, upload: UploadedFile[Any]) -> UploadedFile[Any]:
-        try:
-            validate_cv(upload)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages) from error
+        validate_cv(upload)  # DRF reports Django's ValidationError on the field, code and all
         return upload
 
 

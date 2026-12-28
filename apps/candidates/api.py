@@ -49,6 +49,7 @@ from apps.candidates.serializers import (
     SubmissionResultSerializer,
 )
 from apps.candidates.tasks import parse_cv
+from apps.core.errors import coded
 from apps.core.http import content_disposition
 from apps.core.pagination import DefaultPagination
 from apps.core.throttling import WriteScopedThrottleMixin
@@ -66,13 +67,27 @@ from apps.notifications.emitters import emit_duplicate, emit_new_cv
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 from apps.recruiters.models import RecruiterProfile
 
-NOT_JOINED = "Join this job from the marketplace before you submit a candidate."
-NOT_OPEN = "This job is no longer open for submissions."
-NOT_ASSIGNED = "You are no longer assigned to this job."
-ALREADY_SUBMITTED = "You have already submitted this candidate to this job."
-NO_CV = "Attach a CV, or upload one to this candidate in your talent pool first."
-NOTES_LOCKED = "This candidate's notes can no longer be changed."
-NOTES_JOB_CLOSED = "This job is closed, so the notes can no longer be changed."
+NOT_JOINED = coded(
+    "Join this job from the marketplace before you submit a candidate.", "not_joined"
+)
+NOT_OPEN = coded("This job is no longer open for submissions.", "job_not_open")
+NOT_ASSIGNED = coded("You are no longer assigned to this job.", "not_assigned")
+ALREADY_SUBMITTED = coded(
+    "You have already submitted this candidate to this job.", "already_submitted"
+)
+NO_CV = coded(
+    "Attach a CV, or upload one to this candidate in your talent pool first.", "cv_required"
+)
+NOTES_LOCKED = coded("This candidate's notes can no longer be changed.", "notes_locked")
+NOTES_JOB_CLOSED = coded(
+    "This job is closed, so the notes can no longer be changed.", "notes_job_closed"
+)
+
+
+class SubmissionConflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = ALREADY_SUBMITTED
+    default_code = "already_submitted"
 
 
 def submission_target(request: Request, job_id: Any) -> tuple[RecruiterProfile, Job]:
@@ -149,7 +164,7 @@ class SubmissionCreateView(APIView):
         data = payload.validated_data
         candidate = candidate_or_404(recruiter, data["candidate_id"])
         if Application.objects.filter(job=job, candidate=candidate).exists():
-            return Response({"detail": ALREADY_SUBMITTED}, status=status.HTTP_409_CONFLICT)
+            raise SubmissionConflict()
         upload = data.get("cv_file")
         if upload is None and not candidate.cv_file:
             raise ValidationError({"cv_file": [NO_CV]})
@@ -174,7 +189,7 @@ class SubmissionCreateView(APIView):
             with transaction.atomic():
                 lock_company_candidate_hashes(job.company_id, candidate)
                 if Application.objects.filter(job=job, candidate=candidate).exists():
-                    return Response({"detail": ALREADY_SUBMITTED}, status=status.HTTP_409_CONFLICT)
+                    raise SubmissionConflict()
                 match = find_duplicate(job.company, candidate)
                 application.is_duplicate = match is not None
                 application.duplicate_of = match
@@ -188,10 +203,10 @@ class SubmissionCreateView(APIView):
                 emit_new_cv(application)
                 if application.is_duplicate:
                     emit_duplicate(application)
-        except IntegrityError:
+        except IntegrityError as error:
             if saved_blob_name:
                 application.cv_file.storage.delete(saved_blob_name)
-            return Response({"detail": ALREADY_SUBMITTED}, status=status.HTTP_409_CONFLICT)
+            raise SubmissionConflict() from error
         except Exception:
             if saved_blob_name:
                 application.cv_file.storage.delete(saved_blob_name)
@@ -237,17 +252,23 @@ class RecruiterSubmissionListView(ListAPIView[Application]):
             try:
                 queryset = queryset.filter(job_id=uuid.UUID(job_id))
             except ValueError as error:
-                raise ValidationError({"job": ["Not a valid job id."]}) from error
+                raise ValidationError(
+                    {"job": ["Not a valid job id."]}, code="invalid_request"
+                ) from error
         candidate_id = self.request.query_params.get("candidate")
         if candidate_id:
             try:
                 queryset = queryset.filter(candidate_id=uuid.UUID(candidate_id))
             except ValueError as error:
-                raise ValidationError({"candidate": ["Not a valid candidate id."]}) from error
+                raise ValidationError(
+                    {"candidate": ["Not a valid candidate id."]}, code="invalid_request"
+                ) from error
         stage = self.request.query_params.get("stage")
         if stage:
             if stage not in Stage.values:
-                raise ValidationError({"stage": [f"Unknown stage '{stage}'."]})
+                raise ValidationError(
+                    {"stage": [f"Unknown stage '{stage}'."]}, code="invalid_request"
+                )
             queryset = queryset.filter(stage=stage)
         return queryset.order_by("-submitted_at", "-id")
 
@@ -355,7 +376,9 @@ class JobApplicationListView(ListAPIView[Application]):
         stage = self.request.query_params.get("stage")
         if stage:
             if stage not in Stage.values:
-                raise ValidationError({"stage": [f"Unknown stage '{stage}'."]})
+                raise ValidationError(
+                    {"stage": [f"Unknown stage '{stage}'."]}, code="invalid_request"
+                )
             queryset = queryset.filter(stage=stage)
 
         search = (self.request.query_params.get("search") or "").strip()
@@ -449,7 +472,10 @@ ORDERING_FIELDS = (
 
 class CandidateInUse(APIException):
     status_code = 409
-    default_detail = "This candidate has already been submitted to a job and cannot be deleted."
+    default_detail = coded(
+        "This candidate has already been submitted to a job and cannot be deleted.",
+        "candidate_in_use",
+    )
     default_code = "candidate_in_use"
 
 
@@ -513,7 +539,9 @@ class CandidateListCreateView(ListCreateAPIView[Candidate]):
             queryset = queryset.filter(skills__overlap=skills)
         ordering = params.get("ordering") or "full_name"
         if ordering.lstrip("-") not in ORDERING_FIELDS:
-            raise ValidationError({"ordering": [f"Cannot order by '{ordering}'."]})
+            raise ValidationError(
+                {"ordering": [f"Cannot order by '{ordering}'."]}, code="invalid_request"
+            )
         return queryset.order_by(ordering)
 
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:

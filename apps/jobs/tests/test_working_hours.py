@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.companies.models import Company
+from apps.core.testing.errors import plain_errors
 from apps.jobs.lifecycle import missing_for_posting, post_job, submit_job
 from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobChangeRequest, JobStatus
 from apps.jobs.tests.admin_helpers import job_change_form
@@ -60,7 +61,7 @@ def test_only_start_is_refused(
     response = _patch(client_for(company_admin), job, {"work_start": "08:30"})
 
     assert response.status_code == 400
-    assert response.json() == {"work_end": [BOTH]}
+    assert plain_errors(response.json()) == {"work_end": [BOTH]}
 
 
 def test_end_before_start_is_refused(
@@ -71,7 +72,7 @@ def test_end_before_start_is_refused(
     response = _patch(client_for(company_admin), job, {"work_start": "17:30", "work_end": "08:30"})
 
     assert response.status_code == 400
-    assert response.json() == {"work_end": [LATER]}
+    assert plain_errors(response.json()) == {"work_end": [LATER]}
 
 
 def test_end_equal_start_is_refused(
@@ -82,7 +83,7 @@ def test_end_equal_start_is_refused(
     response = _patch(client_for(company_admin), job, {"work_start": "08:30", "work_end": "08:30"})
 
     assert response.status_code == 400
-    assert response.json() == {"work_end": [LATER]}
+    assert plain_errors(response.json()) == {"work_end": [LATER]}
 
 
 def test_other_needs_a_note(client_for: ClientFor, company_admin: User, company: Company) -> None:
@@ -93,7 +94,7 @@ def test_other_needs_a_note(client_for: ClientFor, company_admin: User, company:
     )
 
     assert response.status_code == 400
-    assert response.json() == {"working_hours_note": [DESCRIBE]}
+    assert plain_errors(response.json()) == {"working_hours_note": [DESCRIBE]}
 
 
 def test_other_clears_times_on_save(
@@ -207,7 +208,7 @@ def test_submit_needs_times_for_fixed_type(
 
     response = _patch(client_for(company_ta), job, {"intent": "submit"})
     assert response.status_code == 400
-    assert response.json() == {"work_start": [HOURS]}
+    assert plain_errors(response.json()) == {"work_start": [HOURS]}
     job.refresh_from_db()
     assert job.status == JobStatus.DRAFT
 
@@ -223,7 +224,7 @@ def test_post_needs_times_for_fixed_type(
 
     response = _patch(client_for(company_admin), job, {"intent": "post"})
     assert response.status_code == 400
-    assert response.json() == {"work_start": [HOURS]}
+    assert plain_errors(response.json()) == {"work_start": [HOURS]}
 
     posted = _patch(
         client_for(company_admin),
@@ -271,7 +272,7 @@ def test_edit_that_sends_type_needs_times(
     response = _patch(client_for(company_admin), old_job, {"working_hours": "44h_mon_sat_half"})
 
     assert response.status_code == 400
-    assert response.json() == {"work_start": [HOURS]}
+    assert plain_errors(response.json()) == {"work_start": [HOURS]}
     old_job.refresh_from_db()
     assert old_job.working_hours == "40h_mon_fri"
 
@@ -315,7 +316,7 @@ def test_approving_a_proposal_with_type_and_no_times_is_refused(
     response = client_for(company_admin).post(f"/api/v1/change-requests/{proposal.pk}/approve")
 
     assert response.status_code == 400
-    assert response.json() == {"work_start": [HOURS]}
+    assert plain_errors(response.json()) == {"work_start": [HOURS]}
     proposal.refresh_from_db()
     assert proposal.status == ChangeStatus.PENDING
     old_job.refresh_from_db()

@@ -12,6 +12,8 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from PIL import Image
 
+from apps.core.errors import coded
+
 ImageKind = Literal["logo", "banner"]
 
 # (max width, max height or None for "scale by width only")
@@ -43,6 +45,9 @@ _SIXTEEN_BIT = {"I;16", "I;16B", "I;16L", "I"}  # convert() clips these to 0-255
 _KEEPS_ICC_PROFILE = {"RGB", "RGBA", "P", "PA"}
 _UNBOUNDED = 1_000_000
 _BAND_PIXELS = 4_000_000  # source pixels premultiplied at a time when shrinking an alpha image
+
+
+IMAGE_TOO_LARGE = coded("The image is too large to process.", "image_too_large")
 
 
 class ImageTooLarge(ValueError):
@@ -86,7 +91,7 @@ def shrink_to_webp(file: File[Any], kind: ImageKind) -> ContentFile[bytes]:
         with Image.open(file) as opened:  # lazy: the header only, nothing decoded yet
             width, height = opened.size
             if width * height > MAX_SOURCE_PIXELS or max(width, height) > MAX_SOURCE_SIDE:
-                raise ImageTooLarge("The image is too large to process.")
+                raise ImageTooLarge(IMAGE_TOO_LARGE)
             # `Image.open` sits on frame 0, so an animated image keeps its first frame.
             source_mode = opened.mode
             orientation = opened.getexif().get(_ORIENTATION_TAG, 1)

@@ -17,6 +17,7 @@ from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.companies.access import membership_of
 from apps.companies.models import CompanyRole
+from apps.core.errors import coded
 from apps.jobs.bounty import HAS_BOUNTY, has_bounty
 from apps.jobs.models import (
     PRIVATE_STATUSES,
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from apps.recruiters.models import RecruiterProfile
 
 # Shown when a member can see the job but this action is not theirs to take.
-NOT_YOURS = "You can't do that on this job."
+NOT_YOURS = coded("You can't do that on this job.", "not_yours")
 
 # Candidates still in play: a job with any of these may not be deleted.
 LIVE_STAGES = tuple(stage for stage in Stage if stage not in (Stage.ONBOARDED, Stage.REJECTED))

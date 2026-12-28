@@ -1,7 +1,6 @@
 from typing import Any, ClassVar
 
 import nh3
-from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -10,10 +9,15 @@ from apps.chat.attachments import validate_attachment
 from apps.chat.mentions import resolve_mentions
 from apps.chat.models import BODY_MAX_LENGTH, Channel, Message, MessageKind
 from apps.companies.models import CompanyRole
+from apps.core.errors import coded
+from apps.jobs.models import JobStatus
 
 MAX_MENTIONS = 50
 
-EMPTY_MESSAGE = "Type a message or attach a file."
+EMPTY_MESSAGE = coded("Type a message or attach a file.", "message_empty")
+MESSAGE_TOO_LONG = coded(
+    f"A message can be at most {BODY_MAX_LENGTH} characters.", "message_too_long"
+)
 # The attribute the channel list prefetches the newest message of each channel into.
 LATEST_MESSAGE = "latest_message"
 
@@ -53,6 +57,33 @@ class MessageApplicationSerializer(serializers.Serializer[Any]):
     candidate_name = serializers.CharField()
 
 
+# The next four only describe, for the schema, the dicts `ChannelSerializer` returns.
+class ChannelJobSerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    title = serializers.CharField()
+    status = serializers.ChoiceField(choices=JobStatus.choices)
+
+
+class ChannelCompanySerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class ChannelRecruiterSerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    nickname = serializers.CharField()
+
+
+class ChannelLastMessageSerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    kind = serializers.ChoiceField(choices=MessageKind.choices)
+    body = serializers.CharField()
+    author_id = serializers.UUIDField(allow_null=True)
+    author_name = serializers.CharField()
+    attachment_name = serializers.CharField()
+    created_at = serializers.DateTimeField()
+
+
 class MessageSerializer(serializers.ModelSerializer[Message]):
     application = serializers.SerializerMethodField()
     author_id = serializers.UUIDField(source="author.id", read_only=True, allow_null=True)
@@ -76,6 +107,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             "quote_text",
             "created_at",
         )
+        read_only_fields = fields
 
     @extend_schema_field(MessageApplicationSerializer(allow_null=True))
     def get_application(self, message: Message) -> dict[str, str] | None:
@@ -119,9 +151,7 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
 
     def validate_body(self, value: str) -> str:
         if len(value) > BODY_MAX_LENGTH:
-            raise serializers.ValidationError(
-                f"A message can be at most {BODY_MAX_LENGTH} characters."
-            )
+            raise serializers.ValidationError(MESSAGE_TOO_LONG)
         return sanitise_body(value)
 
     def validate_quote_source(self, value: str) -> str:
@@ -133,10 +163,8 @@ class MessageCreateSerializer(serializers.ModelSerializer[Message]):
     def validate_attachment(self, upload: Any) -> Any:
         if upload is None:
             return upload
-        try:
-            validate_attachment(upload)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages) from error
+        # DRF reports Django's ValidationError on the field, code and all.
+        validate_attachment(upload)
         return upload
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -192,6 +220,7 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
             "last_message_at",
             "last_message",
         )
+        read_only_fields = fields
 
     @extend_schema_field(ChannelApplicationSerializer)
     def get_application(self, channel: Channel) -> dict[str, str]:
@@ -199,6 +228,7 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
         assert application is not None, "only candidate threads are listed"
         return {"id": str(application.pk), "candidate_name": application.candidate.full_name}
 
+    @extend_schema_field(ChannelJobSerializer)
     def get_job(self, channel: Channel) -> dict[str, Any]:
         return {
             "id": str(channel.job_id),
@@ -206,18 +236,21 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
             "status": channel.job.status,
         }
 
+    @extend_schema_field(ChannelCompanySerializer)
     def get_company(self, channel: Channel) -> dict[str, Any]:
         return {
             "id": str(channel.job.company_id),
             "name": channel.job.company.name,
         }
 
+    @extend_schema_field(ChannelRecruiterSerializer)
     def get_recruiter(self, channel: Channel) -> dict[str, Any]:
         return {
             "id": str(channel.recruiter_id),
             "nickname": channel.recruiter.nickname,
         }
 
+    @extend_schema_field(ChannelLastMessageSerializer(allow_null=True))
     def get_last_message(self, channel: Channel) -> dict[str, Any] | None:
         latest: list[Message] = getattr(channel, LATEST_MESSAGE, [])
         if not latest:

@@ -33,8 +33,9 @@ from apps.chat.api import MESSAGE_PAGE_PARAMETERS, message_page
 from apps.chat.mentions import resolve_mentions
 from apps.chat.serializers import DiscussionPageSerializer, MessageSerializer
 from apps.chat.signals import ensure_candidate_channel
-from apps.companies.access import membership_of
+from apps.companies.access import NO_COMPANY, membership_of
 from apps.core.documents import extract_text
+from apps.core.errors import with_params
 from apps.core.http import content_disposition
 from apps.core.pagination import DefaultPagination
 from apps.core.throttling import WriteScopedThrottleMixin
@@ -337,7 +338,10 @@ class ApprovalDecisionView(APIView):
         if not can_view_job(user, approval.application.job):
             raise Http404
         if approval.approver_id != user.pk:
-            raise PermissionDenied(ONLY_APPROVER.format(name=approval.approver.full_name))
+            name = approval.approver.full_name
+            raise PermissionDenied(
+                ONLY_APPROVER.format(name=name), code=with_params("only_approver", name=name)
+            )
         payload = ApprovalDecisionSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         with conflicts_as_409():
@@ -580,7 +584,7 @@ def placement_or_404(user: User, pk: Any) -> Placement:
 def placement_status_filter(params: Any) -> str | None:
     wanted = params.get("status")
     if wanted and wanted != ENDED and wanted not in PlacementStatus.values:
-        raise ValidationError({"status": [f"Unknown status '{wanted}'."]})
+        raise ValidationError({"status": [f"Unknown status '{wanted}'."]}, code="invalid_request")
     return cast("str | None", wanted or None)
 
 
@@ -608,7 +612,7 @@ class CompanyPlacementListView(ListAPIView[Placement]):
     def get_queryset(self) -> QuerySet[Placement]:
         user = acting_user(self.request)
         if membership_of(user) is None:
-            raise NotFound("You are not a member of a company.")
+            raise NotFound(NO_COMPANY)
         placements = Placement.objects.filter(
             application__job__in=jobs_visible_to(user)
         ).select_related(*PLACEMENT_RELATED)
@@ -621,7 +625,9 @@ class CompanyPlacementListView(ListAPIView[Placement]):
             try:
                 placements = placements.filter(application__job_id=uuid.UUID(job))
             except ValueError as error:
-                raise ValidationError({"job": ["Not a valid job id."]}) from error
+                raise ValidationError(
+                    {"job": ["Not a valid job id."]}, code="invalid_request"
+                ) from error
         return placements.order_by("-start_date", "-id")
 
 
@@ -719,7 +725,7 @@ class RecruiterPlacementListView(APIView):
 def company_member(request: Request) -> User:
     user = acting_user(request)
     if membership_of(user) is None:
-        raise NotFound("You are not a member of a company.")
+        raise NotFound(NO_COMPANY)
     return user
 
 
@@ -747,13 +753,17 @@ class ReviewQueueView(APIView):
         params = request.query_params
         ordering = params.get("ordering", "submitted_at")
         if ordering not in REVIEW_ORDERINGS:
-            raise ValidationError({"ordering": [f"Unknown ordering '{ordering}'."]})
+            raise ValidationError(
+                {"ordering": [f"Unknown ordering '{ordering}'."]}, code="invalid_request"
+            )
         job = None
         if wanted := params.get("job"):
             try:
                 job_id = uuid.UUID(wanted)
             except ValueError as error:
-                raise ValidationError({"job": ["Not a valid job id."]}) from error
+                raise ValidationError(
+                    {"job": ["Not a valid job id."]}, code="invalid_request"
+                ) from error
             job = get_object_or_404(jobs_visible_to(user), pk=job_id)
         items = review_queue(user, job, REVIEW_ORDERINGS[ordering])
         return Response(ReviewItemSerializer(items, many=True).data)

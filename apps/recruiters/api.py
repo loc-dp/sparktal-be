@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from apps.candidates.models import Application, Stage
 from apps.companies.models import Company
+from apps.core.errors import coded
 from apps.jobs.access import jobs_joined_by, jobs_open_to, live_jobs
 from apps.jobs.marketplace import annotate_joined_jobs
 from apps.jobs.models import Job, JobStatus
@@ -24,6 +25,8 @@ from apps.recruiters.serializers import (
     RecruiterOverviewSerializer,
     RecruiterProfileSerializer,
 )
+
+PROFILE_REJECTED = coded("Rejected recruiter profiles cannot be edited.", "profile_rejected")
 
 
 @extend_schema_view(
@@ -48,7 +51,7 @@ class RecruiterMeView(RetrieveUpdateAPIView[RecruiterProfile]):
         if profile is None:
             raise Http404
         if self.request.method == "PATCH" and profile.status == RecruiterStatus.REJECTED:
-            raise PermissionDenied("Rejected recruiter profiles cannot be edited.")
+            raise PermissionDenied(PROFILE_REJECTED)
         return profile
 
 
@@ -88,7 +91,9 @@ class RecruiterJobsListView(ListAPIView[Job]):
         state = self.request.query_params.get("state")
         if state is not None:
             if state not in JOB_STATES:
-                raise serializers.ValidationError({"state": ["Pick open or closed."]})
+                raise serializers.ValidationError(
+                    {"state": ["Pick open or closed."]}, code="invalid_request"
+                )
             jobs = jobs.filter(CLOSED_JOBS) if state == "closed" else jobs.exclude(CLOSED_JOBS)
         return annotate_joined_jobs(jobs.select_related("company", "office"), recruiter)
 

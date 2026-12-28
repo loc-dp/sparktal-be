@@ -32,6 +32,7 @@ from apps.accounts.models import User
 from apps.candidates.models import Stage
 from apps.candidates.stages import waiting_new
 from apps.companies.access import company_of
+from apps.core.errors import coded
 from apps.hiring.queues import (
     company_queue,
     job_stage_counts,
@@ -113,6 +114,8 @@ from apps.jobs.tasks import parse_jd
 from apps.jobs.viewers import with_creator_membership_id
 from apps.recruiters.access import IsApprovedRecruiter, approved_recruiter
 from apps.recruiters.models import RecruiterProfile
+
+ADMIN_ONLY_PROPOSALS = coded("Only a company admin can see every proposal.", "admin_only_proposals")
 
 
 def _user(view: APIView) -> User | None:
@@ -513,7 +516,9 @@ class CanParseJd(BasePermission):
 
 class JdParsingOff(APIException):
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    default_detail = "Reading job descriptions is turned off. Fill the form in yourself."
+    default_detail = coded(
+        "Reading job descriptions is turned off. Fill the form in yourself.", "jd_parsing_off"
+    )
     default_code = "jd_parsing_off"
 
 
@@ -606,7 +611,7 @@ class JobChangeRequestListCreateView(ListAPIView[JobChangeRequest]):
         job = get_object_or_404(jobs_visible_to(_user(self)), pk=self.kwargs["pk"])
         wanted = self.request.query_params.get("status", ChangeStatus.PENDING.value)
         if wanted != "all" and wanted not in ChangeStatus.values:
-            raise ParseError("Unknown status.")
+            raise ParseError("Unknown status.", code="invalid_request")
         queryset = change_requests_visible_to(_user(self)).filter(job=job)
         if wanted != "all":
             queryset = queryset.filter(status=wanted)
@@ -640,7 +645,7 @@ class CompanyChangeRequestListView(ListAPIView[JobChangeRequest]):
 
     def get_queryset(self) -> QuerySet[JobChangeRequest]:
         if not is_admin(_user(self)):
-            raise PermissionDenied("Only a company admin can see every proposal.")
+            raise PermissionDenied(ADMIN_ONLY_PROPOSALS)
         return (
             change_requests_visible_to(_user(self))
             .filter(status=ChangeStatus.PENDING)

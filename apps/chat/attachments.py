@@ -8,10 +8,12 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import UploadedFile
 from PIL import Image, UnidentifiedImageError
 
+from apps.core.errors import coded, with_params
+
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ALLOWED_EXTENSIONS = (".pdf", ".docx", ".png", ".jpg", ".jpeg")
-TYPE_MESSAGE = "Only PDF, DOCX, PNG or JPG files can be attached."
-SIZE_MESSAGE = "Attachments must be 10 MB or smaller."
+TYPE_MESSAGE = coded("Only PDF, DOCX, PNG or JPG files can be attached.", "chat_file_type")
+SIZE_MESSAGE = coded("Attachments must be 10 MB or smaller.", "chat_file_size")
 PDF_MAGIC = b"%PDF-"
 # Some exporters (TopCV, pdf-lib) write a newline or two before the header; readers accept it.
 PDF_LEADING_WHITESPACE = b" \t\r\n\x0c"
@@ -25,7 +27,10 @@ MAX_SOURCE_SIDE = 12_000
 
 def _mismatch(extension: str) -> ValidationError:
     kind = extension.lstrip(".").upper()
-    return ValidationError(f"This file does not look like a real {kind}.")
+    return ValidationError(
+        f"This file does not look like a real {kind}.",
+        code=with_params("file_content_mismatch", type=kind),
+    )
 
 
 def _check_pdf(upload: UploadedFile[Any]) -> None:

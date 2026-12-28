@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.companies.tests.factories import OfficeFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import ChangeKind, Job, JobChangeRequest, JobStatus
 from apps.jobs.proposals import propose_change
 from apps.jobs.tests.conftest import TeamWorld
@@ -214,7 +215,7 @@ def test_exact_error_sentences(team_world: TeamWorld, client_for: ClientFor) -> 
     empty = ta.post(
         f"/api/v1/jobs/{job.pk}/change-requests", {"kind": "edit", "changes": {}}, format="json"
     )
-    assert empty.json() == {"changes": ["Change at least one field of the job."]}
+    assert plain_errors(empty.json()) == {"changes": ["Change at least one field of the job."]}
     request = _request(team_world, job)
     base = f"/api/v1/change-requests/{request.pk}"
     assert ta.post(f"{base}/approve").json()["detail"] == "You can't do that on this job."

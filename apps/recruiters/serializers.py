@@ -7,15 +7,22 @@ from rest_framework import serializers
 
 from apps.companies.models import Company, Office
 from apps.companies.serializers import absolute_file_url
+from apps.core.errors import coded
+from apps.core.fields import PhoneField
 from apps.jobs.bounty import CommissionReadFields
-from apps.jobs.models import Job, JobFunction
+from apps.jobs.models import Job, JobFunction, RoleType, SearchDuration, WorkingHours
 from apps.jobs.serializers import BRIEF_FIELDS
 from apps.recruiters.models import RecruiterProfile
 
 NICKNAME_RE = re.compile(r"^(?!.*_)[\w &.\-]{3,60}$", re.UNICODE)
-NICKNAME_MESSAGE = "Use 3 to 60 characters: letters, numbers, spaces, & . -"
-NICKNAME_TAKEN = "That nickname is taken."
+NICKNAME_MESSAGE = coded(
+    "Use 3 to 60 characters: letters, numbers, spaces, & . -", "nickname_invalid"
+)
+NICKNAME_TAKEN = coded("That nickname is taken.", "nickname_taken")
 MAX_EXPERTISE = 5
+TOO_MANY_EXPERTISE = coded(f"Pick at most {MAX_EXPERTISE} areas.", "too_many_expertise")
+EXPERTISE_INVALID = coded("Pick areas from the list.", "expertise_invalid")
+BIO_TOO_LONG = coded("Keep your bio under 600 characters.", "bio_too_long")
 
 
 def nickname_is_free(value: str, *, exclude_pk: Any = None) -> bool:
@@ -37,15 +44,16 @@ def clean_nickname(value: str) -> str:
 def clean_expertise(value: list[str]) -> list[str]:
     allowed = {choice.value for choice in JobFunction}
     if len(value) > MAX_EXPERTISE:
-        raise serializers.ValidationError(f"Pick at most {MAX_EXPERTISE} areas.")
+        raise serializers.ValidationError(TOO_MANY_EXPERTISE)
     if any(item not in allowed for item in value):
-        raise serializers.ValidationError("Pick areas from the list.")
+        raise serializers.ValidationError(EXPERTISE_INVALID)
     return value
 
 
 class RecruiterProfileSerializer(serializers.ModelSerializer[RecruiterProfile]):
     email = serializers.EmailField(source="user.email", read_only=True)
     full_name = serializers.CharField(source="user.full_name", read_only=True)
+    phone = PhoneField(max_length=128, required=False, allow_blank=True)
 
     class Meta:
         model = RecruiterProfile
@@ -77,8 +85,22 @@ class RecruiterProfileSerializer(serializers.ModelSerializer[RecruiterProfile]):
 
     def validate_bio(self, value: str) -> str:
         if len(value) > 600:
-            raise serializers.ValidationError("Keep your bio under 600 characters.")
+            raise serializers.ValidationError(BIO_TOO_LONG)
         return value
+
+
+# The next two only describe, for the schema, the `company` dict of a headhunter's job.
+class RecruiterJobCompanySerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    logo = serializers.CharField(allow_null=True)
+
+
+class RecruiterJobDetailCompanySerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    industry = serializers.CharField()  # the display label, blank while none is picked
+    logo = serializers.CharField(allow_null=True)
 
 
 class RecruiterJobSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
@@ -116,8 +138,9 @@ class RecruiterJobSerializer(CommissionReadFields, serializers.ModelSerializer[J
             "last_activity_at",
             "note_for_recruiters",
         )
+        read_only_fields = fields
 
-    @extend_schema_field(serializers.DictField(child=serializers.CharField(allow_null=True)))
+    @extend_schema_field(RecruiterJobCompanySerializer)
     def get_company(self, job: Job) -> dict[str, str | None]:
         return {
             "id": str(job.company_id),
@@ -137,6 +160,14 @@ class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerial
     active_count = serializers.IntegerField(read_only=True)
     hired_count = serializers.IntegerField(read_only=True)
     other_recruiters_count = serializers.IntegerField(read_only=True)
+    # Declared: DRF drops `allow_blank` from a read-only model field, and "" is stored.
+    working_hours = serializers.ChoiceField(
+        choices=WorkingHours.choices, allow_blank=True, read_only=True
+    )
+    role_type = serializers.ChoiceField(choices=RoleType.choices, allow_blank=True, read_only=True)
+    search_duration = serializers.ChoiceField(
+        choices=SearchDuration.choices, allow_blank=True, read_only=True
+    )
 
     class Meta:
         model = Job
@@ -173,7 +204,7 @@ class RecruiterJobDetailSerializer(CommissionReadFields, serializers.ModelSerial
         )
         read_only_fields = fields
 
-    @extend_schema_field(serializers.DictField(child=serializers.CharField(allow_null=True)))
+    @extend_schema_field(RecruiterJobDetailCompanySerializer)
     def get_company(self, job: Job) -> dict[str, str | None]:
         return {
             "id": str(job.company_id),

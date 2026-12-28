@@ -15,15 +15,21 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.candidates.duplicates import DEFAULT_WINDOW_MONTHS
 from apps.candidates.models import Application, Stage
+from apps.core.errors import coded
 from apps.hiring.emails import notify_ops_duplicate_review
 from apps.hiring.workflow import StageConflict
 from apps.jobs.access import can_view_job
 from apps.notifications.emitters import emit_duplicate_review
 
-NOT_A_DUPLICATE = "Only a duplicate submission can be sent to Sparktal for a second look."
-ALREADY_REQUESTED = "Sparktal is already looking at this duplicate."
-NO_LONGER_NEW = (
-    "This candidate has moved on since you opened the page. Refresh to see where they are now."
+NOT_A_DUPLICATE = coded(
+    "Only a duplicate submission can be sent to Sparktal for a second look.", "not_a_duplicate"
+)
+ALREADY_REQUESTED = coded(
+    "Sparktal is already looking at this duplicate.", "duplicate_review_requested"
+)
+NO_LONGER_NEW = coded(
+    "This candidate has moved on since you opened the page. Refresh to see where they are now.",
+    "stage_conflict",
 )
 
 

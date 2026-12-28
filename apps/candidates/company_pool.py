@@ -23,7 +23,7 @@ from rest_framework.response import Response
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.serializers import CompanyPoolEntrySerializer
-from apps.companies.access import membership_of
+from apps.companies.access import NO_COMPANY, membership_of
 from apps.core.pagination import DefaultPagination
 from apps.jobs.access import jobs_visible_to
 
@@ -53,7 +53,7 @@ def matching(applications: QuerySet[Application], params: Any) -> QuerySet[Appli
     stage = params.get("stage")
     if stage:
         if stage not in Stage.values:
-            raise ValidationError({"stage": [f"Unknown stage '{stage}'."]})
+            raise ValidationError({"stage": [f"Unknown stage '{stage}'."]}, code="invalid_request")
         applications = applications.filter(stage=stage)
 
     job = params.get("job")
@@ -61,7 +61,7 @@ def matching(applications: QuerySet[Application], params: Any) -> QuerySet[Appli
         try:
             applications = applications.filter(job_id=uuid.UUID(job))
         except ValueError as exc:
-            raise ValidationError({"job": ["Not a valid job id."]}) from exc
+            raise ValidationError({"job": ["Not a valid job id."]}, code="invalid_request") from exc
 
     search = (params.get("search") or "").strip()
     if search:
@@ -122,7 +122,7 @@ class CompanyTalentPoolView(ListAPIView[Any]):
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         user = cast(User, request.user)
         if membership_of(user) is None:
-            raise NotFound("You are not a member of a company.")
+            raise NotFound(NO_COMPANY)
         applications = visible_applications(user)
         people = (
             matching(applications, request.query_params)

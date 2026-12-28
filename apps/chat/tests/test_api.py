@@ -14,6 +14,12 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
 from apps.chat.models import Channel, ChannelRead, Message, MessageKind
+from apps.chat.serializers import (
+    ChannelCompanySerializer,
+    ChannelJobSerializer,
+    ChannelLastMessageSerializer,
+    ChannelRecruiterSerializer,
+)
 from apps.chat.tests.factories import ChannelFactory, GeneralChannelFactory, MessageFactory
 from apps.companies.models import Company
 from apps.core.testing.pdf import make_pdf
@@ -50,6 +56,11 @@ def test_channel_list_shows_nickname_preview_and_unread(
     assert body[0]["unread_count"] == 1
     assert body[0]["last_message"]["body"] == "Sharing a new profile"
     assert recruiter_profile.user.email not in str(body)
+    # The schema describes these dicts with serializers that never run: the keys must agree.
+    assert set(body[0]["job"]) == set(ChannelJobSerializer().fields)
+    assert set(body[0]["company"]) == set(ChannelCompanySerializer().fields)
+    assert set(body[0]["recruiter"]) == set(ChannelRecruiterSerializer().fields)
+    assert set(body[0]["last_message"]) == set(ChannelLastMessageSerializer().fields)
 
 
 def test_hiring_manager_sees_only_their_teams_job_channels(

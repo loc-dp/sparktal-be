@@ -22,6 +22,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
 from apps.accounts.models import User
+from apps.core.errors import coded
 from apps.jobs.bounty import clean_bounty, has_bounty
 from apps.jobs.marketplace import marketplace_queryset
 from apps.jobs.models import PRIVATE_STATUSES, Job, JobAssignment, JobStatus
@@ -30,21 +31,23 @@ from apps.recruiters.models import RecruiterProfile, RecruiterStatus
 
 logger = logging.getLogger(__name__)
 
-NOT_POSTED = "This job hasn't been posted by the company yet."
-NOT_WAITING = "This job is no longer waiting for distribution."
-NEEDS_BOUNTY = "Set the bounty before distributing."
-NEEDS_RECRUITER = "Pick at least one recruiter."
-NOT_DISTRIBUTED = "This job hasn't been distributed yet."
-NOT_LIVE = "Only a live job can take recruiters."
-ONLY_APPROVED = "Only approved recruiters can be assigned."
-MARKETPLACE_OFF = "The marketplace is switched off."
-LAST_RECRUITER = "A live job needs at least one recruiter. Assign someone else first."
+NOT_POSTED = coded("This job hasn't been posted by the company yet.", "job_not_posted")
+NOT_WAITING = coded("This job is no longer waiting for distribution.", "job_not_waiting")
+NEEDS_BOUNTY = coded("Set the bounty before distributing.", "bounty_required")
+NEEDS_RECRUITER = coded("Pick at least one recruiter.", "recruiter_required")
+NOT_DISTRIBUTED = coded("This job hasn't been distributed yet.", "job_not_distributed")
+NOT_LIVE = coded("Only a live job can take recruiters.", "job_not_live")
+ONLY_APPROVED = coded("Only approved recruiters can be assigned.", "recruiter_not_approved")
+MARKETPLACE_OFF = coded("The marketplace is switched off.", "marketplace_off")
+LAST_RECRUITER = coded(
+    "A live job needs at least one recruiter. Assign someone else first.", "last_recruiter"
+)
 
 
 class DistributionError(APIException):
     status_code = 400
-    default_code = "distribution"
-    default_detail = "This job can't be distributed that way."
+    default_code = "distribution_refused"
+    default_detail = coded("This job can't be distributed that way.", "distribution_refused")
 
 
 def _locked(job: Job) -> Job:

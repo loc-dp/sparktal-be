@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework.exceptions import APIException
 from rest_framework.generics import ListAPIView, ListCreateAPIView, RetrieveAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -457,6 +458,12 @@ class OpsTeamDetailView(OpsCompanyScope, TeamDetailView):
 # Recruiter review ----------------------------------------------------------------------------
 
 
+class RecruiterInviteFailed(APIException):
+    status_code = 502
+    default_detail = INVITE_FAILED
+    default_code = "recruiter_invite_failed"
+
+
 def ops_recruiters() -> QuerySet[RecruiterProfile]:
     return annotate_ops_recruiters(RecruiterProfile.objects.all())
 
@@ -502,11 +509,11 @@ class OpsRecruiterListCreateView(ListCreateAPIView[RecruiterProfile]):
                 email=data["email"],
                 full_name=data["full_name"],
                 nickname=data["nickname"],
-                phone=str(data["phone"] or ""),
+                phone=data["phone"],
                 by=staff,
             )
-        except InviteFailed:
-            return Response({"detail": INVITE_FAILED}, status=502)
+        except InviteFailed as error:
+            raise RecruiterInviteFailed() from error
         row = get_object_or_404(ops_recruiters(), pk=profile.pk)
         return Response(OpsRecruiterSerializer(row).data, status=201)
 

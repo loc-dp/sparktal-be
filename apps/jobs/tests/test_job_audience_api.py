@@ -18,6 +18,7 @@ from apps.companies.access import lock_company
 from apps.companies.members import remove_member, set_locked
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
 from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory, TeamFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.access import NOT_YOURS, can_view_job
 from apps.jobs.models import (
     ChangeKind,
@@ -164,7 +165,7 @@ def test_viewer_outside_the_jobs_teams_is_refused(
     )
 
     assert response.status_code == 400
-    assert response.data == {"viewers": [NOT_IN_TEAMS]}
+    assert plain_errors(response.data) == {"viewers": [NOT_IN_TEAMS]}
     assert _viewers(w.job_a) == before
     assert _teams(w.job_a) == {str(w.team_a.pk)}
 
@@ -180,7 +181,7 @@ def test_admin_membership_as_viewer_is_refused(
     )
 
     assert response.status_code == 400
-    assert response.data == {"viewers": [NOT_IN_TEAMS]}
+    assert plain_errors(response.data) == {"viewers": [NOT_IN_TEAMS]}
     assert _viewers(w.job_a) == before
 
 
@@ -195,7 +196,7 @@ def test_team_left_with_nobody_is_refused(team_world: TeamWorld, client_for: Cli
     )
 
     assert response.status_code == 400
-    assert response.data == {"viewers": [_empty_team("Payments")]}
+    assert plain_errors(response.data) == {"viewers": [_empty_team("Payments")]}
     assert _teams(w.job_b) == {str(w.team_b.pk)}
     assert _viewers(w.job_b) == before
 
@@ -278,7 +279,7 @@ def test_only_a_team_with_someone_to_tick_is_named_when_left_empty(
     )
 
     assert response.status_code == 400
-    assert response.data == {"viewers": [_empty_team("Payments")]}
+    assert plain_errors(response.data) == {"viewers": [_empty_team("Payments")]}
     assert Job.objects.count() == before
 
 
@@ -323,7 +324,7 @@ def test_company_with_teams_needs_one(team_world: TeamWorld, client_for: ClientF
 
     for response in (left_out, empty, emptied):
         assert response.status_code == 400
-        assert response.data == {"teams": [PICK_TEAM]}
+        assert plain_errors(response.data) == {"teams": [PICK_TEAM]}
     assert Job.objects.count() == before
     assert _teams(w.job_b) == {str(w.team_b.pk)}
 
@@ -350,7 +351,7 @@ def test_admin_cannot_move_a_members_draft_to_another_team(
 
     for response in (moved, widened):
         assert response.status_code == 400
-        assert response.data == {"teams": [PRIVATE_JOB_TEAM_MESSAGE]}
+        assert plain_errors(response.data) == {"teams": [PRIVATE_JOB_TEAM_MESSAGE]}
     # The same team is no move: who is ticked in it can still change.
     assert ticked.status_code == 200, ticked.data
     assert _teams(sent) == {str(w.team_a.pk)}
@@ -370,7 +371,7 @@ def test_stale_viewer_is_refused_whole(team_world: TeamWorld, client_for: Client
     )
 
     assert response.status_code == 400
-    assert response.data == {"viewers": [NOT_IN_TEAMS]}
+    assert plain_errors(response.data) == {"viewers": [NOT_IN_TEAMS]}
     # Nothing written: hm_a, who was valid, was not added either.
     assert _viewers(w.job_a) == before
     assert _seat(w.hm_a) not in before
@@ -413,7 +414,7 @@ def test_writing_the_audience_must_fill_a_team_with_no_viewer(
 
     for response in (by_viewers, by_teams):
         assert response.status_code == 400
-        assert response.data == {"viewers": [_empty_team("Payments")]}
+        assert plain_errors(response.data) == {"viewers": [_empty_team("Payments")]}
     assert _viewers(job) == _seats(w.hm_b)
 
     ticked = client.patch(_detail(job), {"viewers": sorted(_seats(w.hm_a, w.hm_b))}, format="json")
@@ -473,7 +474,7 @@ def test_author_cannot_name_other_team_member(team_world: TeamWorld, client_for:
 
     for response in (created, patched):
         assert response.status_code == 400
-        assert response.data == {"viewers": [AUTHOR_OWN_TEAM]}
+        assert plain_errors(response.data) == {"viewers": [AUTHOR_OWN_TEAM]}
     assert Job.objects.count() == before_jobs
     assert _viewers(w.job_a) == before
 
@@ -566,7 +567,7 @@ def test_an_author_is_not_held_to_another_teams_empty_list(
     by_admin = client_for(w.admin).patch(_detail(w.job_a), payload, format="json")
 
     assert by_admin.status_code == 400
-    assert by_admin.data == {"viewers": [_empty_team("Growth")]}
+    assert plain_errors(by_admin.data) == {"viewers": [_empty_team("Growth")]}
     assert _viewers(w.job_a) == _seats(w.ta_publish, w.hm_a)
 
 
@@ -585,7 +586,7 @@ def test_a_viewer_from_another_company_is_refused(
     )
 
     assert response.status_code == 400
-    assert response.data == {"viewers": [NOT_IN_TEAMS]}
+    assert plain_errors(response.data) == {"viewers": [NOT_IN_TEAMS]}
     assert _viewers(w.job_a) == before
     assert _teams(w.job_a) == {str(w.team_a.pk)}
 
@@ -723,7 +724,7 @@ def test_proposal_cannot_carry_teams_or_viewers(
 
     assert {"teams", "viewers", "team"}.isdisjoint(editable_fields())
     assert only_audience.status_code == 400
-    assert only_audience.data == {"changes": [NOTHING_TO_CHANGE]}
+    assert plain_errors(only_audience.data) == {"changes": [NOTHING_TO_CHANGE]}
     assert with_title.status_code == 201
     assert JobChangeRequest.objects.get(pk=with_title.data["id"]).changes == {
         "title": "Staff Engineer"

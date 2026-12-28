@@ -275,6 +275,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.DefaultPagination",
     "PAGE_SIZE": 25,
+    "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
     # Times are a job's working hours (spec 2026-12-06 §3): "08:30" out, with or without
     # seconds in.
     "TIME_FORMAT": "%H:%M",
@@ -307,6 +308,11 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
+    # Setting the list replaces drf-spectacular's default, so its enum hook is named again.
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "apps.core.schema.add_error_responses",
+    ],
     "ENUM_NAME_OVERRIDES": {
         "LocationEnum": "apps.companies.models.Location.choices",
         "CvExportStatusEnum": "apps.exports.models.CvExportStatus.choices",
@@ -328,6 +334,11 @@ SPECTACULAR_SETTINGS = {
         "QueueKindEnum": "apps.hiring.queues.QUEUE_KINDS",
         "QueueGroupEnum": "apps.hiring.queues.QUEUE_GROUPS",
         "NotificationKindEnum": "apps.notifications.kinds.NotificationKind.choices",
+        "HomeActionKindEnum": "apps.companies.serializers.HOME_ACTION_KINDS",
+        # These two sit on more than one component or property: unnamed here, the hook would
+        # rename the enum the client already has.
+        "MessageKindEnum": "apps.chat.models.MessageKind.choices",
+        "StageEnum": "apps.candidates.models.Stage.choices",
     },
     "SWAGGER_UI_DIST": "SIDECAR",
     "SWAGGER_UI_FAVICON_HREF": "SIDECAR",

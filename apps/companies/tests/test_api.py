@@ -11,6 +11,7 @@ from apps.accounts.models import User
 from apps.companies.models import Company, Location
 from apps.companies.tests.factories import OfficeFactory
 from apps.companies.tests.test_images import CaptureCommits, solid_png
+from apps.core.testing.errors import plain_errors
 from apps.jobs.tests.factories import JobFactory
 
 pytestmark = pytest.mark.django_db
@@ -312,7 +313,7 @@ def test_undecodable_file_is_refused_and_not_stored(
     response = client_for(company_admin).put(f"{URL}/logo", {"file": upload}, format="multipart")
 
     assert response.status_code == 400
-    assert response.json() == {
+    assert plain_errors(response.json()) == {
         "file": ["“logo.png” isn't a supported image. Use PNG, JPG or WebP."]
     }
     company.refresh_from_db()
@@ -331,7 +332,7 @@ def test_absurd_pixel_counts_are_refused_and_not_stored(
     response = client_for(company_admin).put(f"{URL}/logo", {"file": upload}, format="multipart")
 
     assert response.status_code == 400
-    assert response.json() == {
+    assert plain_errors(response.json()) == {
         "file": ["“logo.png” isn't a supported image. Use PNG, JPG or WebP."]
     }
     company.refresh_from_db()

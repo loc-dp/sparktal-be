@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.candidates.api import job_or_404
+from apps.core.errors import coded
 from apps.core.http import content_disposition
 from apps.exports.constants import RATE_LIMIT_MAX, RATE_LIMIT_WINDOW
 from apps.exports.models import CvExport, CvExportStatus
@@ -47,7 +48,7 @@ class CvExportCreateView(APIView):
 
         wait = consume_export_quota(user)
         if wait is not None:
-            raise Throttled(wait=wait, detail=RATE_LIMITED)
+            raise Throttled(wait=wait, detail=RATE_LIMITED, code="export_rate_limited")
 
         export = CvExport.objects.create(
             job=job,
@@ -62,13 +63,13 @@ class CvExportCreateView(APIView):
 
 class ExportNotReady(APIException):
     status_code = 409
-    default_detail = "The export is not ready yet."
+    default_detail = coded("The export is not ready yet.", "export_not_ready")
     default_code = "export_not_ready"
 
 
 class ExportGone(APIException):
     status_code = 410
-    default_detail = "This export has expired. Start a new export."
+    default_detail = coded("This export has expired. Start a new export.", "export_expired")
     default_code = "export_expired"
 
 

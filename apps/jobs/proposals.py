@@ -19,6 +19,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.accounts.models import User
 from apps.companies.access import membership_of
 from apps.companies.models import CompanyRole
+from apps.core.errors import coded
 from apps.jobs.access import NOT_YOURS, has_live_applications, jobs_visible_to
 from apps.jobs.lifecycle import (
     DELETE_BLOCKED_MESSAGE,
@@ -32,10 +33,12 @@ from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobChangeRequest, Jo
 from apps.jobs.notifications import notify_admins_change_requested, notify_requester_change_decided
 from apps.jobs.serializers import JobSerializer
 
-ALREADY_DECIDED = "This proposal was already decided."
-NOTHING_TO_CHANGE = "Change at least one field of the job."
-NOTE_REQUIRED = "Tell them why."
-JOB_CHANGED = "This job has changed since the proposal. Reject it instead."
+ALREADY_DECIDED = coded("This proposal was already decided.", "proposal_decided")
+NOTHING_TO_CHANGE = coded("Change at least one field of the job.", "proposal_empty")
+NOTE_REQUIRED = coded("Tell them why.", "note_required")
+JOB_CHANGED = coded(
+    "This job has changed since the proposal. Reject it instead.", "proposal_job_changed"
+)
 
 # Not proposable: the bounty is Sparktal's, the rest is set by the system or by an admin.
 _NEVER_PROPOSED = frozenset(
@@ -101,7 +104,9 @@ def propose_change(
         if locked.status != JobStatus.CLOSED or has_live_applications(locked):
             raise JobRuleError(DELETE_BLOCKED_MESSAGE)
     else:
-        raise ValidationError({"kind": ["Choose edit, close, reopen or delete."]})
+        raise ValidationError(
+            {"kind": ["Choose edit, close, reopen or delete."]}, code="invalid_request"
+        )
     JobChangeRequest.objects.filter(
         job=locked, requested_by=actor, status=ChangeStatus.PENDING
     ).update(status=ChangeStatus.WITHDRAWN)

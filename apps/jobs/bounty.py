@@ -11,14 +11,17 @@ from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
+from apps.core.errors import coded
 from apps.jobs.models import BountyType, Job
 
 BOUNTY_PCT_MIN = 5
 BOUNTY_PCT_MAX = 30
 # The sentences of the bounty rule. The FE forms (zod) say the same ones.
-BOUNTY_TYPE_MESSAGE = "Pick a bounty type."
-BOUNTY_PCT_MESSAGE = f"Bounty must be between {BOUNTY_PCT_MIN} and {BOUNTY_PCT_MAX}%"
-BOUNTY_AMOUNT_MESSAGE = "Enter the fixed bounty amount"
+BOUNTY_TYPE_MESSAGE = coded("Pick a bounty type.", "bounty_type_required")
+BOUNTY_PCT_MESSAGE = coded(
+    f"Bounty must be between {BOUNTY_PCT_MIN} and {BOUNTY_PCT_MAX}%", "bounty_pct_range"
+)
+BOUNTY_AMOUNT_MESSAGE = coded("Enter the fixed bounty amount", "bounty_amount_required")
 
 # A bounty is set when the value its type asks for is there.
 HAS_BOUNTY = Q(bounty_type=BountyType.PCT, bounty_pct__isnull=False) | Q(

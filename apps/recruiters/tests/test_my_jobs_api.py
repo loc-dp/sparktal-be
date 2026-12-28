@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import BountyType, Job, JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
@@ -360,7 +361,7 @@ def test_unknown_state_is_400(recruiter_client: APIClient, query: str) -> None:
     response = recruiter_client.get(f"{JOBS_URL}{query}")
 
     assert response.status_code == 400
-    assert response.json() == {"state": ["Pick open or closed."]}
+    assert plain_errors(response.json()) == {"state": ["Pick open or closed."]}
 
 
 def test_counts_need_an_approved_recruiter(

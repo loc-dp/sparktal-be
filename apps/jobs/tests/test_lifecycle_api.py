@@ -10,6 +10,7 @@ from rest_framework.test import APIClient, APIRequestFactory
 from apps.accounts.models import User
 from apps.companies.models import Team
 from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory, TeamFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.access import NOT_YOURS, can_view_job
 from apps.jobs.lifecycle import REQUIRED_MESSAGES, close_job, delete_job, post_job
 from apps.jobs.models import ChangeKind, ChangeStatus, Job, JobStatus
@@ -148,7 +149,7 @@ def test_admin_must_pick_team(team_world: TeamWorld, client_for: ClientFor) -> N
     )
 
     assert missing.status_code == 400
-    assert missing.data == {"teams": [PICK_TEAM]}
+    assert plain_errors(missing.data) == {"teams": [PICK_TEAM]}
     assert picked.status_code == 201
     job = Job.objects.get(pk=picked.data["id"])
     assert [team.pk for team in job.teams.all()] == [team_world.team_b.pk]
@@ -176,7 +177,7 @@ def test_admin_cannot_link_a_team_of_another_company(
     )
 
     assert response.status_code == 400
-    assert response.data == {"teams": [FOREIGN_TEAM]}
+    assert plain_errors(response.data) == {"teams": [FOREIGN_TEAM]}
     assert Job.objects.count() == before
 
 
@@ -442,7 +443,7 @@ def test_admin_with_teams_cannot_patch_team_to_null(
     )
 
     assert response.status_code == 400
-    assert response.data == {"teams": [PICK_TEAM]}
+    assert plain_errors(response.data) == {"teams": [PICK_TEAM]}
     assert untouched.status_code == 200
     assert [team.pk for team in team_world.job_b.teams.all()] == [team_world.team_b.pk]
 
@@ -598,7 +599,7 @@ def test_admin_moving_a_submitted_job_of_a_member_is_400(
     )
 
     assert response.status_code == 400
-    assert response.data == {"teams": [PRIVATE_JOB_TEAM_MESSAGE]}
+    assert plain_errors(response.data) == {"teams": [PRIVATE_JOB_TEAM_MESSAGE]}
     assert [team.pk for team in job.teams.all()] == [team_world.team_a.pk]
 
 

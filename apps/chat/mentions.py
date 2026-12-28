@@ -12,11 +12,14 @@ from rest_framework import serializers
 
 from apps.accounts.models import User, UserKind
 from apps.chat.models import Channel, Message
+from apps.core.errors import coded
 from apps.jobs.access import members_who_can_view
 from apps.jobs.models import Job
 from apps.notifications.emitters import emit_mention, emit_new_message
 
-MENTION_NOT_ALLOWED = "You can only mention people who can see this job."
+MENTION_NOT_ALLOWED = coded(
+    "You can only mention people who can see this job.", "mention_not_allowed"
+)
 
 
 def mentionable(job: Job, *, excluding: User) -> list[User]:

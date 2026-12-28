@@ -4,6 +4,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 
 from apps.accounts.staff import is_sparktal_staff
+from apps.core.errors import coded
 
 
 class IsSparktalStaff(BasePermission):
@@ -15,7 +16,7 @@ class IsSparktalStaff(BasePermission):
     `WWW-Authenticate` challenge.
     """
 
-    message = "Sparktal staff only."
+    message = coded("Sparktal staff only.", "staff_only")
 
     def has_permission(self, request: Request, view: Any) -> bool:
         return is_sparktal_staff(request.user)

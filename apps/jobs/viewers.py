@@ -11,20 +11,23 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import OuterRef, Q, QuerySet, Subquery
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ErrorDetail, ValidationError
 
 from apps.accounts.models import User
 from apps.companies.access import membership_of
 from apps.companies.models import CompanyMembership, CompanyRole, Team
+from apps.core.errors import coded, with_params
 from apps.jobs.access import members_who_can_view
 from apps.jobs.models import PRIVATE_STATUSES, ChangeStatus, Job, JobChangeRequest, JobViewer
 
-PICK_TEAM = "Pick at least one team for this job."
-FOREIGN_TEAM = "Pick teams from your company."
-NOT_IN_TEAMS = "Pick people from the teams of this job."
+PICK_TEAM = coded("Pick at least one team for this job.", "team_pick_required")
+FOREIGN_TEAM = coded("Pick teams from your company.", "teams_foreign")
+NOT_IN_TEAMS = coded("Pick people from the teams of this job.", "viewer_not_in_teams")
 EMPTY_TEAM = "Pick at least one person in {team}, or remove that team."
-AUTHOR_OWN_TEAM = "You can only pick people from your own team."
-PRIVATE_JOB_TEAM_MESSAGE = "A draft stays with its author's team until it is posted."
+AUTHOR_OWN_TEAM = coded("You can only pick people from your own team.", "viewer_own_team")
+PRIVATE_JOB_TEAM_MESSAGE = coded(
+    "A draft stays with its author's team until it is posted.", "private_job_team"
+)
 STRAY_VIEWERS_REMOVED = (
     "{count} viewer row(s) removed: a viewer must be a member, not an admin, of one of this "
     "job's teams."
@@ -205,7 +208,15 @@ def set_job_audience(
     empty = to_fill - {team_of.get(pk) for pk in wanted}
     if empty:
         names = Team.objects.filter(pk__in=empty).order_by("name").values_list("name", flat=True)
-        raise _refuse("viewers", *(EMPTY_TEAM.format(team=name) for name in names))
+        raise _refuse(
+            "viewers",
+            *(
+                ErrorDetail(
+                    EMPTY_TEAM.format(team=name), with_params("team_without_viewer", team=name)
+                )
+                for name in names
+            ),
+        )
 
     if teams != current:
         job.teams.set(teams)  # type: ignore[arg-type]  # the stubs take only ints for pks

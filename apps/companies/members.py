@@ -11,11 +11,12 @@ from apps.accounts.sessions import end_sessions
 from apps.chat.events import close_sockets
 from apps.companies.access import lock_company, membership_of
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
+from apps.core.errors import coded
 from apps.jobs.models import PRIVATE_STATUSES, ChangeStatus, Job, JobChangeRequest, JobViewer
 from apps.jobs.viewers import move_private_draft
 
-EMAIL_TAKEN = "This email already belongs to a Sparktal account."
-ACCOUNT_LOCKED = "Sparktal has locked this account."
+EMAIL_TAKEN = coded("This email already belongs to a Sparktal account.", "email_taken")
+ACCOUNT_LOCKED = coded("Sparktal has locked this account.", "account_locked")
 
 
 class MemberRuleError(APIException):
@@ -47,10 +48,19 @@ def is_last_admin(membership: CompanyMembership) -> bool:
     return not others.exists()
 
 
-TEAM_REQUIRED = "Pick a team for a hiring manager or talent acquisition member."
-TEAM_FOREIGN = "Pick a team from your company."
-LAST_ADMIN = "A company needs at least one admin. Make someone else an admin first."
-LOCKED_NO_INVITE = "This account is locked. Unlock it before sending the invite again."
+TEAM_REQUIRED = coded(
+    "Pick a team for a hiring manager or talent acquisition member.", "team_required"
+)
+TEAM_FOREIGN = coded("Pick a team from your company.", "team_foreign")
+LAST_ADMIN = coded(
+    "A company needs at least one admin. Make someone else an admin first.", "last_admin"
+)
+LOCKED_NO_INVITE = coded(
+    "This account is locked. Unlock it before sending the invite again.", "invite_locked_account"
+)
+CANNOT_REMOVE_SELF = coded(
+    "You can't remove yourself. Ask another admin to do it.", "cannot_remove_self"
+)
 
 
 class _Unset:
@@ -214,7 +224,7 @@ def remove_member(membership: CompanyMembership, *, actor: User) -> None:
     lock_company(membership.company_id)
     membership.refresh_from_db()
     if membership.user_id == actor.pk:
-        raise MemberRuleError("You can't remove yourself. Ask another admin to do it.")
+        raise MemberRuleError(CANNOT_REMOVE_SELF)
     if membership.role == CompanyRole.ADMIN and is_last_admin(membership):
         raise MemberRuleError(LAST_ADMIN)
     user = membership.user

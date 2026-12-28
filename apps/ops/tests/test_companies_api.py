@@ -15,6 +15,7 @@ from apps.accounts.tests.factories import DEFAULT_TEST_PASSWORD, UserFactory
 from apps.companies.members import ACCOUNT_LOCKED, EMAIL_TAKEN, LAST_ADMIN
 from apps.companies.models import Company, CompanyMembership, CompanyRole, Team
 from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory, TeamFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import Job, JobStatus
 from apps.jobs.tests.factories import JobFactory
 
@@ -127,7 +128,7 @@ def test_create_company_with_taken_email(
     response = create(staff_client, admin_email=taken)
 
     assert response.status_code == 400
-    assert response.json() == {"admin_email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"admin_email": [EMAIL_TAKEN]}
     assert Company.objects.count() == companies
     assert not Company.objects.filter(name="Nordhaven").exists()
     assert User.objects.count() == users
@@ -142,7 +143,7 @@ def test_create_company_with_a_removed_users_email_is_still_taken(
     response = create(staff_client, admin_email="gone@nordhaven.vn")
 
     assert response.status_code == 400
-    assert response.json() == {"admin_email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"admin_email": [EMAIL_TAKEN]}
     assert not Company.objects.filter(name="Nordhaven").exists()
 
 
@@ -154,7 +155,7 @@ def test_create_company_rolls_back_when_invite_fails(staff_client: APIClient) ->
     response = create(staff_client)
 
     assert response.status_code == 502
-    assert response.json() == {"detail": INVITE_FAILED}
+    assert plain_errors(response.json()) == {"detail": INVITE_FAILED}
     assert Company.objects.count() == companies
     assert not Company.objects.filter(name="Nordhaven").exists()
     assert User.objects.count() == users
@@ -167,7 +168,7 @@ def test_create_company_answers_502_when_the_mail_server_fails(staff_client: API
     response = create(staff_client)
 
     assert response.status_code == 502
-    assert response.json() == {"detail": INVITE_FAILED}
+    assert plain_errors(response.json()) == {"detail": INVITE_FAILED}
     assert not Company.objects.filter(name="Nordhaven").exists()
     assert not User.objects.filter(email="admin@nordhaven.vn").exists()
 
@@ -177,7 +178,7 @@ def test_create_company_name_is_1_to_120_characters(staff_client: APIClient, nam
     response = create(staff_client, name=name)
 
     assert response.status_code == 400
-    assert response.json() == {"name": [NAME_LENGTH]}
+    assert plain_errors(response.json()) == {"name": [NAME_LENGTH]}
     assert not User.objects.filter(email="admin@nordhaven.vn").exists()
 
 
@@ -513,7 +514,7 @@ def test_ops_invite_with_a_taken_email(
     )
 
     assert response.status_code == 400
-    assert response.json() == {"email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"email": [EMAIL_TAKEN]}
 
 
 def test_ops_cannot_invite_a_locked_removed_user_back(
@@ -536,7 +537,7 @@ def test_ops_cannot_invite_a_locked_removed_user_back(
         )
 
         assert response.status_code == 400
-        assert response.json() == {"email": [ACCOUNT_LOCKED]}
+        assert plain_errors(response.json()) == {"email": [ACCOUNT_LOCKED]}
     company_ta.refresh_from_db()
     assert company_ta.is_active is False
     assert company_ta.locked_at is not None
@@ -623,9 +624,9 @@ def test_ops_cannot_remove_or_demote_the_last_admin(
     )
 
     assert removed.status_code == 400
-    assert removed.json() == {"detail": LAST_ADMIN}
+    assert plain_errors(removed.json()) == {"detail": LAST_ADMIN}
     assert demoted.status_code == 400
-    assert demoted.json() == {"detail": LAST_ADMIN}
+    assert plain_errors(demoted.json()) == {"detail": LAST_ADMIN}
     assert CompanyMembership.objects.get(user=company_admin).role == CompanyRole.ADMIN
 
 
@@ -679,7 +680,7 @@ def test_ops_team_rules_still_hold(
     response = staff_client.delete(url)
 
     assert response.status_code == 400
-    assert response.json() == {"detail": "Move everyone out of this team first."}
+    assert plain_errors(response.json()) == {"detail": "Move everyone out of this team first."}
     assert Team.objects.filter(pk=team.pk).exists()
 
 
@@ -822,5 +823,5 @@ def test_a_locked_invitee_gets_no_invite_email(
         response = client_for(company_admin).post(url)
 
     assert response.status_code == 400
-    assert response.json() == {"detail": detail}
+    assert plain_errors(response.json()) == {"detail": detail}
     assert mailoutbox == []

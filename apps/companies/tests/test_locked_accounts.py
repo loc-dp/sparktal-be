@@ -12,6 +12,7 @@ from apps.accounts.models import User
 from apps.companies.members import ACCOUNT_LOCKED, EMAIL_TAKEN, remove_member, set_locked
 from apps.companies.models import Company, CompanyMembership, CompanyRole
 from apps.companies.tests.factories import CompanyFactory, CompanyMembershipFactory
+from apps.core.testing.errors import plain_errors
 
 pytestmark = pytest.mark.django_db
 
@@ -51,7 +52,7 @@ def test_remove_and_reinvite_in_the_same_company_stays_locked(
 
     # The company side is told only that the address is taken: only Sparktal can unlock.
     assert response.status_code == 400
-    assert response.json() == {"email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"email": [EMAIL_TAKEN]}
     company_ta.refresh_from_db()
     assert company_ta.is_active is False
     assert company_ta.locked_at is not None
@@ -72,7 +73,7 @@ def test_another_company_cannot_claim_a_locked_removed_user(
 
     # Not told of the lock: another company must not learn that Sparktal locked someone.
     assert response.status_code == 400
-    assert response.json() == {"email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"email": [EMAIL_TAKEN]}
     assert ACCOUNT_LOCKED not in response.content.decode()
     user.refresh_from_db()
     assert user.is_active is False
@@ -88,7 +89,7 @@ def test_another_company_is_not_told_a_seated_member_is_locked(
     response = reinvite(client_for(other_company_admin), company_ta)
 
     assert response.status_code == 400
-    assert response.json() == {"email": [EMAIL_TAKEN]}
+    assert plain_errors(response.json()) == {"email": [EMAIL_TAKEN]}
     assert CompanyMembership.objects.get(user=company_ta).company_id == company.pk
 
 

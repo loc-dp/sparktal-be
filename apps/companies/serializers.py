@@ -7,7 +7,9 @@ from django.db.models.fields.files import FieldFile
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.exceptions import ErrorDetail
 
+from apps.candidates.models import Stage
 from apps.companies.models import (
     Company,
     CompanyMembership,
@@ -16,10 +18,31 @@ from apps.companies.models import (
     Office,
     Team,
 )
+from apps.core.errors import coded, with_params
+from apps.jobs.models import ChangeKind
 
 ABOUT_MIN = 100
 ABOUT_MAX = 2000
 MAX_OFFICES = 10
+
+ADDRESS_INCOMPLETE = coded("Enter this address or remove the row.", "address_incomplete")
+OFFICE_PLACE_REQUIRED = coded("Enter the city and country of this office.", "office_place_required")
+COMPANY_NAME_REQUIRED = coded("Enter your company name.", "company_name_required")
+WEBSITE_INVALID = coded("Enter a full link, e.g. https://velapay.vn", "website_invalid")
+LINKEDIN_URL_INVALID = coded(
+    "Enter a LinkedIn page link, e.g. https://www.linkedin.com/company/velapay",
+    "linkedin_url_invalid",
+)
+FACEBOOK_URL_INVALID = coded(
+    "Enter a Facebook page link, e.g. https://www.facebook.com/velapay.vn",
+    "facebook_url_invalid",
+)
+TEXT_TOO_LONG = coded(f"Keep this under {ABOUT_MAX} characters.", "text_too_long")
+COMPANY_LOCATION_REQUIRED = coded(
+    "Select where your company is located in Vietnam.", "company_location_required"
+)
+TOO_MANY_OFFICES = coded(f"Up to {MAX_OFFICES} offices.", "too_many_offices")
+ABOUT_REQUIRED = coded("Tell recruiters about your company.", "about_required")
 
 
 def _is_http_url(url: str, suffixes: tuple[str, ...] | None = None) -> bool:
@@ -53,7 +76,7 @@ class OfficeSerializer(serializers.ModelSerializer[Office]):
 
     def validate_address(self, value: str) -> str:
         if not value.strip():
-            raise serializers.ValidationError("Enter this address or remove the row.")
+            raise serializers.ValidationError(ADDRESS_INCOMPLETE)
         return value.strip()
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -62,9 +85,7 @@ class OfficeSerializer(serializers.ModelSerializer[Office]):
         if attrs.get("city", Location.HCM) != Location.ABROAD:
             attrs["place"] = ""
         elif not attrs.get("place", "").strip():
-            raise serializers.ValidationError(
-                {"place": "Enter the city and country of this office."}
-            )
+            raise serializers.ValidationError({"place": OFFICE_PLACE_REQUIRED})
         else:
             attrs["place"] = attrs["place"].strip()
         return attrs
@@ -114,7 +135,7 @@ class CompanySerializer(serializers.ModelSerializer[Company]):
 
     def validate_name(self, value: str) -> str:
         if not value.strip():
-            raise serializers.ValidationError("Enter your company name.")
+            raise serializers.ValidationError(COMPANY_NAME_REQUIRED)
         return value.strip()
 
     def validate_year_incorporated(self, value: int | None) -> int | None:
@@ -122,42 +143,41 @@ class CompanySerializer(serializers.ModelSerializer[Company]):
             return value
         current_year = timezone.localdate().year
         if value < 1900 or value > current_year:
-            raise serializers.ValidationError(f"Enter a year between 1900 and {current_year}.")
+            raise serializers.ValidationError(
+                f"Enter a year between 1900 and {current_year}.",
+                code=with_params("year_out_of_range", max=current_year),
+            )
         return value
 
     def validate_website(self, value: str) -> str:
         if value and not _is_http_url(value):
-            raise serializers.ValidationError("Enter a full link, e.g. https://velapay.vn")
+            raise serializers.ValidationError(WEBSITE_INVALID)
         return value
 
     def validate_linkedin(self, value: str) -> str:
         if value and not _is_http_url(value, ("linkedin.com",)):
-            raise serializers.ValidationError(
-                "Enter a LinkedIn page link, e.g. https://www.linkedin.com/company/velapay"
-            )
+            raise serializers.ValidationError(LINKEDIN_URL_INVALID)
         return value
 
     def validate_facebook(self, value: str) -> str:
         if value and not _is_http_url(value, ("facebook.com", "fb.com")):
-            raise serializers.ValidationError(
-                "Enter a Facebook page link, e.g. https://www.facebook.com/velapay.vn"
-            )
+            raise serializers.ValidationError(FACEBOOK_URL_INVALID)
         return value
 
     def validate_about(self, value: str) -> str:
         if len(value) > ABOUT_MAX:
-            raise serializers.ValidationError(f"Keep this under {ABOUT_MAX} characters.")
+            raise serializers.ValidationError(TEXT_TOO_LONG)
         return value
 
     def validate_located(self, value: str) -> str:
         # The profile describes the company in Vietnam; offices abroad are listed as offices.
         if value == Location.ABROAD:
-            raise serializers.ValidationError("Select where your company is located in Vietnam.")
+            raise serializers.ValidationError(COMPANY_LOCATION_REQUIRED)
         return value
 
     def validate_offices(self, value: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if len(value) > MAX_OFFICES:
-            raise serializers.ValidationError(f"Up to {MAX_OFFICES} offices.")
+            raise serializers.ValidationError(TOO_MANY_OFFICES)
         return value
 
     def update(self, instance: Company, validated_data: dict[str, Any]) -> Company:
@@ -190,12 +210,14 @@ class CompanyCompleteSerializer(serializers.Serializer[Company]):
     """Validates that everything marked * in the UI is filled before publishing."""
 
     REQUIRED_MESSAGES = {  # noqa: RUF012
-        "industry": "Select an industry.",
-        "name": "Enter your company name.",
-        "company_type": "Choose FDI or Vietnamese company.",
-        "year_incorporated": "Enter the year your company was incorporated.",
-        "size_range": "Select your company size in Vietnam.",
-        "located": "Select where your company is located in Vietnam.",
+        "industry": coded("Select an industry.", "industry_required"),
+        "name": COMPANY_NAME_REQUIRED,
+        "company_type": coded("Choose FDI or Vietnamese company.", "company_type_required"),
+        "year_incorporated": coded(
+            "Enter the year your company was incorporated.", "year_required"
+        ),
+        "size_range": coded("Select your company size in Vietnam.", "size_range_required"),
+        "located": COMPANY_LOCATION_REQUIRED,
     }
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -208,11 +230,14 @@ class CompanyCompleteSerializer(serializers.Serializer[Company]):
 
         about = company.about.strip()
         if not about:
-            errors["about"] = ["Tell recruiters about your company."]
-        elif len(about) < ABOUT_MIN:
+            errors["about"] = [ABOUT_REQUIRED]
+        elif (remaining := ABOUT_MIN - len(about)) > 0:
             errors["about"] = [
-                f"Write at least {ABOUT_MIN} characters so recruiters can pitch your company "
-                f"({ABOUT_MIN - len(about)} to go)."
+                ErrorDetail(
+                    f"Write at least {ABOUT_MIN} characters so recruiters can pitch your company "
+                    f"({remaining} to go).",
+                    with_params("about_too_short", remaining=remaining),
+                )
             ]
 
         if errors:
@@ -247,7 +272,7 @@ class JobGuaranteeSerializer(serializers.Serializer[dict[str, Any]]):
 class HomeJobRowSerializer(serializers.Serializer[dict[str, Any]]):
     id = serializers.UUIDField()
     title = serializers.CharField()
-    current_stage = serializers.CharField(allow_null=True)
+    current_stage = serializers.ChoiceField(choices=Stage.choices, allow_null=True)
     days_open = serializers.IntegerField()
     cv_count = serializers.IntegerField()
     new_count = serializers.IntegerField()
@@ -258,10 +283,14 @@ class HomeJobRowSerializer(serializers.Serializer[dict[str, Any]]):
     guarantee = JobGuaranteeSerializer(allow_null=True)
 
 
+# What `home.actions` asks of the company.
+HOME_ACTION_KINDS = ("job_submitted", "change_request", "job_pending", "new_applicants")
+
+
 class HomeActionSerializer(serializers.Serializer[dict[str, Any]]):
-    proposal_kind = serializers.CharField(required=False)
+    proposal_kind = serializers.ChoiceField(choices=ChangeKind.choices, required=False)
     proposed_by = serializers.CharField(required=False)
-    kind = serializers.CharField()
+    kind = serializers.ChoiceField(choices=HOME_ACTION_KINDS)
     title = serializers.CharField()
     detail = serializers.CharField()
     href = serializers.CharField()

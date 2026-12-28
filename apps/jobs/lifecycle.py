@@ -15,6 +15,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from apps.accounts.models import User
+from apps.core.errors import coded
 from apps.jobs.access import (
     NOT_YOURS,
     JobPermissions,
@@ -33,26 +34,32 @@ from apps.jobs.models import (
 from apps.jobs.notifications import notify_admins_job_submitted, notify_ops_job_queued
 
 REQUIRED_MESSAGES = {
-    "title": "Enter a job title",
-    "why_we_need_you": "Tell recruiters why this role exists",
-    "roles": "List the main responsibilities",
-    "qualifications": "Add the must-have qualifications",
+    "title": coded("Enter a job title", "job_title_required"),
+    "why_we_need_you": coded("Tell recruiters why this role exists", "job_why_required"),
+    "roles": coded("List the main responsibilities", "job_roles_required"),
+    "qualifications": coded("Add the must-have qualifications", "job_qualifications_required"),
 }
 # Brief answers a new job must give; jobs posted before the brief may still lack them.
 BRIEF_REQUIRED_MESSAGES = {
-    "role_type": "Say whether this is a new position or a replacement",
-    "working_hours": "Select the working hours",
-    "languages": "Select at least one language",
+    "role_type": coded(
+        "Say whether this is a new position or a replacement", "job_role_type_required"
+    ),
+    "working_hours": coded("Select the working hours", "job_working_hours_required"),
+    "languages": coded("Select at least one language", "job_languages_required"),
 }
-OFFICE_REQUIRED_MESSAGE = "Select an office for this job"
-WORK_TIMES_REQUIRED_MESSAGE = "Enter the working hours (from and to)."
-DELETE_BLOCKED_MESSAGE = "Close the job and finish or archive every candidate before deleting it."
+OFFICE_REQUIRED_MESSAGE = coded("Select an office for this job", "job_office_required")
+WORK_TIMES_REQUIRED_MESSAGE = coded(
+    "Enter the working hours (from and to).", "job_work_times_required"
+)
+DELETE_BLOCKED_MESSAGE = coded(
+    "Close the job and finish or archive every candidate before deleting it.", "job_delete_blocked"
+)
 
 
 class JobRuleError(APIException):
     status_code = 400
     default_code = "job_rule"
-    default_detail = "This job cannot be changed that way."
+    default_detail = coded("This job cannot be changed that way.", "job_rule")
 
 
 def _blank(value: Any) -> bool:

@@ -4,13 +4,16 @@ from uuid import UUID
 from rest_framework import serializers
 
 from apps.candidates.models import Application, Stage
+from apps.core.errors import coded
 from apps.exports.constants import MAX_EXPORT_FILES
 from apps.exports.models import CvExport, CvExportStatus
 
-TOO_MANY = (
+TOO_MANY = coded(
     f"You can export at most {MAX_EXPORT_FILES} CVs at a time. "
-    "Narrow the selection with the stage filter."
+    "Narrow the selection with the stage filter.",
+    "too_many_exports",
 )
+EXPORT_EMPTY = coded("This job has no applicants to export.", "export_empty")
 
 
 class CvExportCreateSerializer(serializers.Serializer[Any]):
@@ -25,7 +28,7 @@ class CvExportCreateSerializer(serializers.Serializer[Any]):
         if not chosen:
             total = Application.objects.filter(job=job).exclude(stage=Stage.REJECTED).count()
             if total == 0:
-                raise serializers.ValidationError("This job has no applicants to export.")
+                raise serializers.ValidationError(EXPORT_EMPTY)
             if total > MAX_EXPORT_FILES:
                 raise serializers.ValidationError(TOO_MANY)
             return []
@@ -37,7 +40,8 @@ class CvExportCreateSerializer(serializers.Serializer[Any]):
         unknown = sorted(str(item) for item in chosen if item not in known)
         if unknown:
             raise serializers.ValidationError(
-                f"These applications do not belong to this job: {', '.join(unknown)}."
+                f"These applications do not belong to this job: {', '.join(unknown)}.",
+                code="applications_not_in_job",
             )
         return chosen
 

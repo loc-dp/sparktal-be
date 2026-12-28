@@ -6,8 +6,10 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.companies.models import Company
+from apps.core.testing.errors import plain_errors
 from apps.jobs.access import can_view_job
 from apps.jobs.models import Job, JobStatus
+from apps.jobs.serializers import PublicCompanySerializer
 from apps.jobs.tests.factories import JobFactory
 
 pytestmark = pytest.mark.django_db
@@ -315,7 +317,7 @@ def test_hiring_manager_sees_their_teams_job_but_cannot_edit_it(
     response = client.patch(f"{URL}/{job.id}", {"title": "x"}, format="json")
 
     assert response.status_code == 403
-    assert response.json() == {"detail": "You can't do that on this job."}
+    assert plain_errors(response.json()) == {"detail": "You can't do that on this job."}
     job.refresh_from_db()
     assert job.title == "Data Analyst"
 
@@ -339,6 +341,7 @@ def test_public_share_endpoint_shows_active_jobs_without_bounty(
     body = response.json()
     assert body["title"] == job.title
     assert body["company"]["name"] == company.name
+    assert set(body["company"]) == set(PublicCompanySerializer().fields)
     assert "bounty_pct" not in body
     assert "note_for_recruiters" not in body
 

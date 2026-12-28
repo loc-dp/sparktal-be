@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory, CandidateFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.recruiters.models import RecruiterProfile
 
@@ -118,7 +119,7 @@ def test_notes_locked_after_reject(recruiter_client: APIClient, sent: Applicatio
     response = recruiter_client.patch(url(sent), {"motivation": "Late edit"}, format="json")
 
     assert response.status_code == 400
-    assert response.json() == {"detail": NOTES_LOCKED}
+    assert plain_errors(response.json()) == {"detail": NOTES_LOCKED}
     sent.refresh_from_db()
     assert sent.motivation == ORIGINAL["motivation"]
 
@@ -129,7 +130,7 @@ def test_notes_locked_after_onboarded(recruiter_client: APIClient, sent: Applica
     response = recruiter_client.patch(url(sent), {"consultant_note": "Late"}, format="json")
 
     assert response.status_code == 400
-    assert response.json() == {"detail": NOTES_LOCKED}
+    assert plain_errors(response.json()) == {"detail": NOTES_LOCKED}
     sent.refresh_from_db()
     assert sent.consultant_note == ORIGINAL["consultant_note"]
 
@@ -142,14 +143,14 @@ def test_notes_locked_on_closed_and_deleted_job(
     job.save(update_fields=["status"])
     closed = recruiter_client.patch(url(sent), {"motivation": "Edit"}, format="json")
     assert closed.status_code == 400
-    assert closed.json() == {"detail": NOTES_JOB_CLOSED}
+    assert plain_errors(closed.json()) == {"detail": NOTES_JOB_CLOSED}
 
     job.status = JobStatus.ACTIVE
     job.deleted_at = timezone.now()
     job.save(update_fields=["status", "deleted_at"])
     deleted = recruiter_client.patch(url(sent), {"motivation": "Edit"}, format="json")
     assert deleted.status_code == 400
-    assert deleted.json() == {"detail": NOTES_JOB_CLOSED}
+    assert plain_errors(deleted.json()) == {"detail": NOTES_JOB_CLOSED}
 
     sent.refresh_from_db()
     assert sent.motivation == ORIGINAL["motivation"]

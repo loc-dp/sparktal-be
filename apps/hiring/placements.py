@@ -18,16 +18,25 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application
+from apps.core.errors import coded
 from apps.hiring.emails import notify_recruiter_outcome, notify_recruiter_paid
 from apps.hiring.models import LeaveReason, Placement, PlacementOutcome
 
-START_DATE_RANGE = "Pick a start date within the last 90 days or the next year."
+START_DATE_RANGE = coded(
+    "Pick a start date within the last 90 days or the next year.", "start_date_out_of_range"
+)
 # Changing the date of someone who has not started: never in the past.
-START_DATE_FROM_TODAY = "Pick a start date from today up to a year ahead."
-NOT_STARTING = "The start date can only change before the candidate starts."
-NO_SHOW_WINDOW = "A no-show can only be reported up to the start date."
-LEFT_WINDOW = "A leave can only be reported during the guarantee period."
-NOT_DUE = "Only a placement that passed its guarantee and is unpaid can be marked paid."
+START_DATE_FROM_TODAY = coded(
+    "Pick a start date from today up to a year ahead.", "start_date_from_today"
+)
+NOT_STARTING = coded(
+    "The start date can only change before the candidate starts.", "placement_started"
+)
+NO_SHOW_WINDOW = coded("A no-show can only be reported up to the start date.", "no_show_window")
+LEFT_WINDOW = coded("A leave can only be reported during the guarantee period.", "leave_window")
+NOT_DUE = coded(
+    "Only a placement that passed its guarantee and is unpaid can be marked paid.", "not_payable"
+)
 
 START_DATE_PAST_DAYS = 90
 START_DATE_FUTURE_DAYS = 365

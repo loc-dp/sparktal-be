@@ -5,10 +5,11 @@ from django.core.exceptions import ValidationError
 
 from apps.candidates.duplicates import normalise_name
 from apps.candidates.models import SEARCH_CONFIG
+from apps.core.errors import coded
 
 MAX_TOKENS = 12
 MAX_QUERY_CHARS = 500
-SYNTAX_ERROR = "Check the Boolean syntax."
+SYNTAX_ERROR = coded("Check the Boolean syntax.", "boolean_syntax")
 OPERATORS = {"AND", "OR", "NOT"}
 
 

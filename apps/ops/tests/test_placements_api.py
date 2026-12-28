@@ -13,6 +13,7 @@ from apps.candidates.models import Application, Stage
 from apps.candidates.tests.factories import ApplicationFactory
 from apps.companies.models import Company
 from apps.companies.tests.factories import CompanyFactory
+from apps.core.testing.errors import plain_errors
 from apps.hiring.models import Placement, PlacementOutcome
 from apps.hiring.placements import NOT_DUE
 from apps.hiring.tests.factories import PlacementFactory
@@ -180,7 +181,7 @@ def test_mark_paid_not_yet_due(staff_client: APIClient, days_from_today: int) ->
     response = pay(staff_client, item)
 
     assert response.status_code == 409
-    assert response.json() == {"detail": NOT_DUE}
+    assert plain_errors(response.json()) == {"detail": NOT_DUE}
     item.refresh_from_db()
     assert item.paid_at is None
 
@@ -191,7 +192,7 @@ def test_mark_paid_not_for_a_settled_placement(staff_client: APIClient) -> None:
     response = pay(staff_client, item)
 
     assert response.status_code == 409
-    assert response.json() == {"detail": NOT_DUE}
+    assert plain_errors(response.json()) == {"detail": NOT_DUE}
 
 
 def test_mark_paid_twice_conflicts(staff_client: APIClient, mailoutbox: list[Any]) -> None:
@@ -204,7 +205,7 @@ def test_mark_paid_twice_conflicts(staff_client: APIClient, mailoutbox: list[Any
     )
 
     assert again.status_code == 409
-    assert again.json() == {"detail": NOT_DUE}
+    assert plain_errors(again.json()) == {"detail": NOT_DUE}
     item.refresh_from_db()
     assert (item.paid_amount, item.paid_at) == (12_000_000, today())
     assert len(mailoutbox) == sent

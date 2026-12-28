@@ -17,6 +17,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 from apps.accounts.models import User, UserKind
+from apps.core.errors import coded
 from apps.jobs.access import can_change_job, can_view_job, is_assigned, jobs_open_to
 from apps.jobs.models import Job, JobComment, JobStatus
 from apps.jobs.notifications import notify_comment_posted
@@ -25,11 +26,11 @@ from apps.recruiters.access import approved_recruiter
 
 COMMENT_MAX_LENGTH = 2000
 
-JOB_READ_ONLY = "This job no longer takes comments."
-NOT_ASSIGNED = "You are no longer assigned to this job."
-CANNOT_REPLY = "This comment can no longer be replied to."
-NOT_YOUR_COMMENT = "You can only delete your own comments."
-CANNOT_HIDE = "Only someone who can edit this job can hide a comment."
+JOB_READ_ONLY = coded("This job no longer takes comments.", "job_comments_closed")
+NOT_ASSIGNED = coded("You are no longer assigned to this job.", "not_assigned")
+CANNOT_REPLY = coded("This comment can no longer be replied to.", "comment_reply_closed")
+NOT_YOUR_COMMENT = coded("You can only delete your own comments.", "not_your_comment")
+CANNOT_HIDE = coded("Only someone who can edit this job can hide a comment.", "cannot_hide_comment")
 
 VISIBLE = Q(hidden_at__isnull=True, deleted_at__isnull=True)
 

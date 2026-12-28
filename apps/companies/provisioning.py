@@ -11,12 +11,15 @@ from rest_framework.exceptions import ValidationError
 from apps.accounts.models import User, UserKind
 from apps.companies.members import EMAIL_TAKEN
 from apps.companies.models import Company, CompanyMembership, CompanyRole
+from apps.core.errors import coded
 
 # Who the invite email says sent it when Sparktal opens the account or adds someone to it.
 SPARKTAL_INVITER = "The Sparktal team"
 
 COMPANY_NAME_MAX = 120
-COMPANY_NAME_LENGTH = f"Give the company a name of 1 to {COMPANY_NAME_MAX} characters."
+COMPANY_NAME_LENGTH = coded(
+    f"Give the company a name of 1 to {COMPANY_NAME_MAX} characters.", "company_name_length"
+)
 
 
 def clean_company_name(name: str) -> str:

@@ -15,6 +15,10 @@ from apps.companies.tests.factories import CompanyFactory, OfficeFactory
 from apps.jobs.models import Job, JobAssignment, JobStatus
 from apps.jobs.tests.factories import JobAssignmentFactory, JobFactory
 from apps.recruiters.models import RecruiterProfile
+from apps.recruiters.serializers import (
+    RecruiterJobCompanySerializer,
+    RecruiterJobDetailCompanySerializer,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -221,6 +225,8 @@ def test_job_payload_company_has_logo(
     assert listed[0]["company"]["logo"].endswith("companies/logos/vela.webp")
     assert listed[0]["company"]["logo"].startswith("http://testserver/")
     assert detail["company"]["logo"] == listed[0]["company"]["logo"]
+    assert set(listed[0]["company"]) == set(RecruiterJobCompanySerializer().fields)
+    assert set(detail["company"]) == set(RecruiterJobDetailCompanySerializer().fields)
 
 
 def test_job_payload_company_logo_is_null_without_one(

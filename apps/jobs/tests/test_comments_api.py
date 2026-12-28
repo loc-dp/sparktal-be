@@ -23,6 +23,7 @@ from apps.accounts.tests.factories import UserFactory
 from apps.candidates.tests.factories import ApplicationFactory
 from apps.companies.models import CompanyMembership, CompanyRole
 from apps.companies.tests.factories import CompanyMembershipFactory
+from apps.core.testing.errors import plain_errors
 from apps.jobs.comments import (
     CANNOT_HIDE,
     CANNOT_REPLY,
@@ -220,7 +221,7 @@ def test_a_reply_to_something_that_cannot_be_replied_to_is_refused(
     response = post(client_for(admin), world.job, "An answer.", parent=target[parent])
 
     assert response.status_code == 400
-    assert response.json() == {"detail": CANNOT_REPLY}
+    assert plain_errors(response.json()) == {"detail": CANNOT_REPLY}
     assert JobComment.objects.count() == before
 
 
@@ -294,9 +295,9 @@ def test_removed_recruiter_reads_only(world: World, client_for: ClientFor) -> No
     assert [row["id"] for row in body["comments"]] == [str(mine.pk)]
     assert body["comments"][0]["can_delete"] is False
     response = post(client, world.job)
-    assert (response.status_code, response.json()) == (400, {"detail": NOT_ASSIGNED})
+    assert (response.status_code, plain_errors(response.json())) == (400, {"detail": NOT_ASSIGNED})
     response = client.delete(comment_url(mine))
-    assert (response.status_code, response.json()) == (403, {"detail": NOT_ASSIGNED})
+    assert (response.status_code, plain_errors(response.json())) == (403, {"detail": NOT_ASSIGNED})
     mine.refresh_from_db()
     assert mine.deleted_at is None
 
@@ -316,7 +317,7 @@ def test_recruiter_whose_cv_is_on_a_job_they_never_held_reads(
     client = client_for(world.c.user)
 
     assert thread(client, world.job)["can_write"] is False
-    assert post(client, world.job).json() == {"detail": NOT_ASSIGNED}
+    assert plain_errors(post(client, world.job).json()) == {"detail": NOT_ASSIGNED}
 
 
 # --- closed and deleted jobs
@@ -340,17 +341,20 @@ def test_closed_job_is_read_only(
         assert (body["can_write"], body["can_hide"]) == (False, False), user
         assert [row["can_delete"] for row in body["comments"]] == [False], user
         response = post(client, world.job)
-        assert (response.status_code, response.json()) == (400, {"detail": JOB_READ_ONLY}), user
+        assert (response.status_code, plain_errors(response.json())) == (
+            400,
+            {"detail": JOB_READ_ONLY},
+        ), user
 
     # Nobody takes a comment down on a closed job: not its author, not an editor.
     for user in (world.a.user, world.team.admin):
         client = client_for(user)
         response = client.delete(comment_url(comment))
         expected = JOB_READ_ONLY if user == world.a.user else NOT_YOUR_COMMENT
-        assert (response.status_code, response.json()) == (403, {"detail": expected})
+        assert (response.status_code, plain_errors(response.json())) == (403, {"detail": expected})
         response = client.post(hide_url(comment), {}, format="json")
         expected = CANNOT_HIDE if user == world.a.user else JOB_READ_ONLY
-        assert (response.status_code, response.json()) == (403, {"detail": expected})
+        assert (response.status_code, plain_errors(response.json())) == (403, {"detail": expected})
     comment.refresh_from_db()
     assert (comment.hidden_at, comment.deleted_at) == (None, None)
     assert JobComment.objects.count() == 1
@@ -368,9 +372,9 @@ def test_a_deleted_job_is_read_only_for_the_headhunter_who_can_still_open_it(
     body = thread(client, world.job)
     assert (body["can_write"], body["can_hide"]) == (False, False)
     assert body["comments"][0]["can_delete"] is False
-    assert post(client, world.job).json() == {"detail": JOB_READ_ONLY}
+    assert plain_errors(post(client, world.job).json()) == {"detail": JOB_READ_ONLY}
     response = client.delete(comment_url(comment))
-    assert (response.status_code, response.json()) == (403, {"detail": JOB_READ_ONLY})
+    assert (response.status_code, plain_errors(response.json())) == (403, {"detail": JOB_READ_ONLY})
 
 
 # --- deleting and hiding
@@ -382,7 +386,10 @@ def test_author_deletes_own_comment_only(world: World, client_for: ClientFor) ->
 
     for user in (world.b.user, team.admin, team.hm_a):
         response = client_for(user).delete(comment_url(comment))
-        assert (response.status_code, response.json()) == (403, {"detail": NOT_YOUR_COMMENT}), user
+        assert (response.status_code, plain_errors(response.json())) == (
+            403,
+            {"detail": NOT_YOUR_COMMENT},
+        ), user
     comment.refresh_from_db()
     assert comment.deleted_at is None
 
@@ -403,7 +410,7 @@ def test_a_recruiter_taken_off_the_job_cannot_delete_their_comment(
 
     response = client_for(world.a.user).delete(comment_url(comment))
 
-    assert (response.status_code, response.json()) == (403, {"detail": NOT_ASSIGNED})
+    assert (response.status_code, plain_errors(response.json())) == (403, {"detail": NOT_ASSIGNED})
 
 
 def test_editor_hides_any_comment_viewer_cannot(world: World, client_for: ClientFor) -> None:
@@ -412,7 +419,10 @@ def test_editor_hides_any_comment_viewer_cannot(world: World, client_for: Client
 
     for user in (team.hm_a, team.ta_draft, world.a.user, world.b.user):
         response = client_for(user).post(hide_url(comment), {}, format="json")
-        assert (response.status_code, response.json()) == (403, {"detail": CANNOT_HIDE}), user
+        assert (response.status_code, plain_errors(response.json())) == (
+            403,
+            {"detail": CANNOT_HIDE},
+        ), user
     comment.refresh_from_db()
     assert comment.hidden_at is None
 

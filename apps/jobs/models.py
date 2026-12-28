@@ -13,6 +13,7 @@ from simple_history.models import HistoricalRecords
 
 from apps.accounts.models import User
 from apps.companies.models import Company, Office, Team
+from apps.core.errors import coded
 
 
 class JobStatus(models.TextChoices):
@@ -57,9 +58,11 @@ class WorkingHours(models.TextChoices):
     OTHER = "other", "Other"
 
 
-WORK_TIMES_BOTH_MESSAGE = "Enter both a start and an end time."
-WORK_TIMES_ORDER_MESSAGE = "The end time must be later than the start time."
-WORK_HOURS_NOTE_MESSAGE = "Describe the working hours."
+WORK_TIMES_BOTH_MESSAGE = coded("Enter both a start and an end time.", "work_times_incomplete")
+WORK_TIMES_ORDER_MESSAGE = coded(
+    "The end time must be later than the start time.", "work_times_order"
+)
+WORK_HOURS_NOTE_MESSAGE = coded("Describe the working hours.", "work_hours_describe")
 WORKING_HOURS_NOTE_MAX_LENGTH = 120
 
 

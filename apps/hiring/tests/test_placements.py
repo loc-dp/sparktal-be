@@ -8,6 +8,7 @@ from django.utils import timezone
 from apps.accounts.models import UserKind
 from apps.accounts.tests.factories import UserFactory
 from apps.candidates.models import Stage
+from apps.core.testing.errors import plain_errors
 from apps.hiring.models import Placement, PlacementOutcome
 from apps.hiring.placements import (
     START_DATE_RANGE,
@@ -121,7 +122,7 @@ def test_hire_start_date_out_of_range(ta_client: Any, application: Any) -> None:
     start = timezone.localdate() - timedelta(days=91)
     response = post_hire(ta_client, application, {"start_date": start.isoformat()})
     assert response.status_code == 400
-    assert response.json() == {"start_date": [START_DATE_RANGE]}
+    assert plain_errors(response.json()) == {"start_date": [START_DATE_RANGE]}
     application.refresh_from_db()
     assert application.stage == Stage.OFFER
     assert not Placement.objects.exists()

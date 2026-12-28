@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.candidates.models import Application, Stage
+from apps.core.errors import coded
 from apps.hiring.actions import Snapshot, record_action, snapshot
 from apps.hiring.discussion import post_system_message
 from apps.hiring.models import (
@@ -30,11 +31,14 @@ from apps.hiring.placements import create_placement
 from apps.jobs.access import can_view_job
 from apps.notifications.emitters import emit_stage_changed
 
-STAGE_MOVED = (
-    "This candidate has moved on since you opened the page. Refresh to see where they are now."
+STAGE_MOVED = coded(
+    "This candidate has moved on since you opened the page. Refresh to see where they are now.",
+    "stage_conflict",
 )
-ALREADY_PENDING = "An approval request is already waiting for this candidate."
-ALREADY_DECIDED = "This approval request has already been decided."
+ALREADY_PENDING = coded(
+    "An approval request is already waiting for this candidate.", "approval_pending"
+)
+ALREADY_DECIDED = coded("This approval request has already been decided.", "approval_decided")
 
 
 class Action(models.TextChoices):

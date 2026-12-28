@@ -22,6 +22,7 @@ from django.core.files.uploadedfile import UploadedFile
 from pydantic import BaseModel
 
 from apps.chat.attachments import MAX_ATTACHMENT_BYTES, validate_attachment
+from apps.core.errors import with_params
 
 logger = logging.getLogger(__name__)
 
@@ -48,18 +49,19 @@ def check_docx_archive(
 
     Only the central directory is read; nothing is decompressed. The pointer is rewound.
     """
+    mismatch = ValidationError(message, code=with_params("file_content_mismatch", type="DOCX"))
     upload.seek(0)
     try:
         with zipfile.ZipFile(upload) as archive:
             entries = archive.infolist()
     except zipfile.BadZipFile as error:
-        raise ValidationError(message) from error
+        raise mismatch from error
     finally:
         upload.seek(0)
     if len(entries) > MAX_DOCX_ENTRIES:
-        raise ValidationError(message)
+        raise mismatch
     if sum(entry.file_size for entry in entries) > MAX_DOCX_UNCOMPRESSED_BYTES:
-        raise ValidationError(message)
+        raise mismatch
 
 
 def validate_document(upload: UploadedFile[Any], type_message: str, size_message: str) -> None:
@@ -76,7 +78,10 @@ def validate_document(upload: UploadedFile[Any], type_message: str, size_message
     upload.seek(0)
     try:
         if upload.read(len(DOC_MAGIC)) != DOC_MAGIC:
-            raise ValidationError("This file does not look like a real DOC.")
+            raise ValidationError(
+                "This file does not look like a real DOC.",
+                code=with_params("file_content_mismatch", type="DOC"),
+            )
     finally:
         upload.seek(0)
 

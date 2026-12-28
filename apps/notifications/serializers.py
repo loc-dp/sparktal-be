@@ -22,5 +22,5 @@ class MarkReadSerializer(serializers.Serializer[dict[str, object]]):
 
     def validate(self, attrs: dict[str, object]) -> dict[str, object]:
         if not attrs.get("all") and "ids" not in attrs:
-            raise serializers.ValidationError("Send ids or all.")
+            raise serializers.ValidationError("Send ids or all.", code="invalid_request")
         return attrs

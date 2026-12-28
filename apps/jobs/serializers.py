@@ -4,7 +4,6 @@ from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import models, transaction
 from django.utils import timezone
@@ -23,6 +22,7 @@ from apps.companies.serializers import (
     JobGuaranteeSerializer,
 )
 from apps.core.documents import validate_document
+from apps.core.errors import coded
 from apps.hiring.queues import partner_counts
 from apps.hiring.serializers import QueueRowSerializer
 from apps.jobs.access import NOT_YOURS, JobPermissions, job_permissions
@@ -60,6 +60,10 @@ from apps.jobs.viewers import (
 )
 
 MAX_SKILLS = 20
+TOO_MANY_SKILLS = coded(f"Up to {MAX_SKILLS} skills.", "too_many_skills")
+SKILL_TOO_LONG = coded("Each skill can be at most 40 characters.", "skill_too_long")
+OFFICE_FOREIGN = coded("Select an office that belongs to your company.", "office_foreign")
+SALARY_RANGE = coded("Max salary must be at least the min", "salary_range")
 
 LINE_FIELDS = (
     "roles",
@@ -298,7 +302,7 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         request = self.context["request"]
         company = company_of(request.user)
         if company is None or office.company_id != company.pk:
-            raise serializers.ValidationError("Select an office that belongs to your company.")
+            raise serializers.ValidationError(OFFICE_FOREIGN)
         return office
 
     def validate_skills(self, skills: list[str]) -> list[str]:
@@ -308,10 +312,10 @@ class JobSerializer(serializers.ModelSerializer[Job]):
             if not cleaned:
                 continue
             if len(cleaned) > 40:
-                raise serializers.ValidationError("Each skill can be at most 40 characters.")
+                raise serializers.ValidationError(SKILL_TOO_LONG)
             seen.setdefault(cleaned.lower(), cleaned)
         if len(seen) > MAX_SKILLS:
-            raise serializers.ValidationError(f"Up to {MAX_SKILLS} skills.")
+            raise serializers.ValidationError(TOO_MANY_SKILLS)
         return list(seen.values())
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -381,9 +385,7 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         salary_min: Decimal | None = current("salary_min")
         salary_max: Decimal | None = current("salary_max")
         if salary_min is not None and salary_max is not None and salary_max < salary_min:
-            raise serializers.ValidationError(
-                {"salary_max": ["Max salary must be at least the min"]}
-            )
+            raise serializers.ValidationError({"salary_max": [SALARY_RANGE]})
 
         if current("work_model", WorkModel.ONSITE) == WorkModel.REMOTE:
             attrs["office"] = None
@@ -459,6 +461,13 @@ class JobSerializer(serializers.ModelSerializer[Job]):
         return job
 
 
+# Only describes, for the schema, the `company` dict of a shared job.
+class PublicCompanySerializer(serializers.Serializer[Any]):
+    name = serializers.CharField()
+    about = serializers.CharField()
+    logo_url = serializers.CharField(allow_null=True)
+
+
 class PublicJobSerializer(serializers.ModelSerializer[Job]):
     """What anyone with the share link may see: no bounty, no internal notes."""
 
@@ -487,6 +496,7 @@ class PublicJobSerializer(serializers.ModelSerializer[Job]):
             "company",
         )
 
+    @extend_schema_field(PublicCompanySerializer)
     def get_company(self, job: Job) -> dict[str, Any]:
         request = self.context.get("request")
         logo = job.company.logo
@@ -632,6 +642,13 @@ class JobOverviewSerializer(serializers.Serializer[dict[str, object]]):
     needs_you = QueueRowSerializer(many=True)
 
 
+# Only describes, for the schema, the `company` dict of a marketplace job.
+class MarketplaceCompanySerializer(serializers.Serializer[Any]):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    industry = serializers.CharField()  # the display label, blank while none is picked
+
+
 class MarketplaceJobListItemSerializer(CommissionReadFields, serializers.ModelSerializer[Job]):
     company = serializers.SerializerMethodField()
     location_label = serializers.CharField(read_only=True)
@@ -662,7 +679,7 @@ class MarketplaceJobListItemSerializer(CommissionReadFields, serializers.ModelSe
             "recruiters_working",
         )
 
-    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
+    @extend_schema_field(MarketplaceCompanySerializer)
     def get_company(self, job: Job) -> dict[str, str]:
         return {
             "id": str(job.company_id),
@@ -698,8 +715,10 @@ class LeaveResultSerializer(serializers.Serializer[dict[str, Any]]):
     left_at = serializers.DateTimeField()
 
 
-JD_TYPE_MESSAGE = "Only PDF, DOCX or DOC files can be uploaded as a job description."
-JD_SIZE_MESSAGE = "Job description files must be 10 MB or smaller."
+JD_TYPE_MESSAGE = coded(
+    "Only PDF, DOCX or DOC files can be uploaded as a job description.", "jd_file_type"
+)
+JD_SIZE_MESSAGE = coded("Job description files must be 10 MB or smaller.", "jd_file_size")
 
 
 # The purge keeps parses one day, the same window the quota looks back over.
@@ -708,9 +727,10 @@ JD_PARSE_WINDOW = timedelta(hours=24)
 
 class JdParseQuotaExceeded(APIException):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
-    default_detail = (
+    default_detail = coded(
         "Your company has hit today's job description reading limit. "
-        "Fill the form in yourself, or try again later."
+        "Fill the form in yourself, or try again later.",
+        "jd_parse_quota",
     )
     default_code = "jd_parse_quota"
 
@@ -733,10 +753,8 @@ class JdParseCreateSerializer(serializers.Serializer[JdParse]):
     file = serializers.FileField(write_only=True)
 
     def validate_file(self, upload: "UploadedFile[Any]") -> "UploadedFile[Any]":
-        try:
-            validate_document(upload, JD_TYPE_MESSAGE, JD_SIZE_MESSAGE)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages) from error
+        # DRF reports Django's ValidationError on the field, code and all.
+        validate_document(upload, JD_TYPE_MESSAGE, JD_SIZE_MESSAGE)
         return upload
 
     def create(self, validated_data: dict[str, Any]) -> JdParse:

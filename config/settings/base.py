@@ -266,6 +266,8 @@ NOTIFICATION_READ_RETENTION_DAYS = 180  # counted from when it was read
 NOTIFICATION_RETENTION_DAYS = 365  # counted from when it was created, read or not
 HISTORY_RETENTION_DAYS = 730  # job and company history
 
+# Beat is a fork of worker-io: its schedule file needs protection from what it inherits.
+CELERY_BEAT_SCHEDULER = "apps.core.beat.ForkSafeScheduler"
 CELERY_BEAT_SCHEDULE = {
     "purge-expired-cv-exports": {
         "task": "exports.purge_expired_cv_exports",

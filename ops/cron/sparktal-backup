@@ -1,0 +1,4 @@
+# Every night at 19:17 UTC, 02:17 in Vietnam. The server's clock runs on UTC. The chmod is for a log
+# that the old weekly job created, which umask does not change.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+17 19 * * * root umask 077; chmod 600 /var/log/sparktal-backup.log 2> /dev/null; /usr/local/bin/sparktal-backup.sh >> /var/log/sparktal-backup.log 2>&1

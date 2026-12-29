@@ -1,0 +1,11 @@
+# Mondays 20:20 UTC, 03:20 on Tuesday in Vietnam: a changed list reloads Caddy, which drops the open
+# WebSockets. The schedule comes from DEPLOY-VPSDIME.md §13, not from the server: compare it with the
+# file there before the first push of this one.
+#
+# scripts/deploy.sh reads the last line of the log, as the deploy user, for the result of the last
+# refresh. So only the script writes to it, and it stays readable: no umask here, unlike the other
+# logs. It holds counts of addresses, nothing personal. The heartbeat follows a successful refresh,
+# and nothing about it can stop one. Its address is a secret: curl gets it on stdin, not where `ps`
+# shows it.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+20 20 * * 1 root /usr/local/bin/update-cloudflare-ips >> /var/log/update-cloudflare-ips.log 2>&1 && sed -n 's/^CF_IPS_HEARTBEAT_URL=\(..*\)/url = \1/p' /root/.config/sparktal-monitor.env 2> /dev/null | curl -fsS -m 10 --retry 3 -o /dev/null -K - 2> /dev/null

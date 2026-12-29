@@ -29,6 +29,7 @@ sentry_sdk.init = lambda **kw: calls.append(kw)
 module = importlib.import_module(sys.argv[1])
 report = {
     "conn_max_age": module.DATABASES["default"]["CONN_MAX_AGE"],
+    "db_options": module.DATABASES["default"].get("OPTIONS"),
     "ops_email": module.SPARKTAL_OPS_EMAIL,
     "sentry": calls,
     "s3_backend": module.STORAGES["default"]["BACKEND"],
@@ -85,6 +86,18 @@ def test_db_conn_max_age_comes_from_the_environment() -> None:
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["conn_max_age"] == 60
+
+
+def test_db_connect_timeout_joins_the_options_of_the_database_url() -> None:
+    env = {
+        "DATABASE_URL": "postgres://u:p@localhost:5432/x?sslmode=require",
+        "DB_CONNECT_TIMEOUT": "9",
+    }
+
+    result = load_settings("config.settings.base", env)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["db_options"] == {"sslmode": "require", "connect_timeout": 9}
 
 
 def test_sentry_never_gets_locals_or_bodies() -> None:

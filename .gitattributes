@@ -1,2 +1,3 @@
 # Both deploy scripts build the image from `git archive`, which does not read .dockerignore.
 /evals export-ignore
+/ops export-ignore

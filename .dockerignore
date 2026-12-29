@@ -11,6 +11,7 @@ staticfiles/
 htmlcov/
 .coverage*
 evals/
+ops/
 .env
 .env.*
 !.env.example

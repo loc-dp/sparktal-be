@@ -2,7 +2,8 @@
 # Deploy the API and the two workers to the STAGING stack on the same VPS as production
 # (https://stg-app.sparktal.com, under /api, /_allauth, /ws, /admin and /static). Like
 # scripts/deploy.sh it builds the image here and ships it over SSH, but the commit does not
-# have to be pushed: staging exists to try work before it reaches main on GitHub.
+# have to be pushed: staging exists to try work before it reaches main on GitHub. For the same
+# reason scripts/predeploy-check.sh does not run here.
 # compose.prod.yaml is copied from the commit; .env.production and compose.vps.yaml in $DIR
 # are staging's own and never leave the VPS.
 #
@@ -99,7 +100,8 @@ echo "deploy-staging: shipping the image"
 docker save "$IMAGE" | gzip | vps 'gunzip | docker load'
 git show "$sha:compose.prod.yaml" | vps "cat > $DIR/compose.prod.yaml"
 
-vps bash -s -- "$DIR" <<'REMOTE'
+status=0
+vps bash -s -- "$DIR" <<'REMOTE' || status=$?
 set -euo pipefail
 cd "$1"
 compose() {
@@ -118,6 +120,11 @@ compose logs --tail=60 migrate api
 echo "deploy-staging: api is not healthy after 2 minutes" >&2
 exit 1
 REMOTE
+if [ "$status" -ne 0 ]; then
+  echo "deploy-staging: what runs on staging now stays until you stop it: scripts/staging.sh stop" >&2
+  exit "$status"
+fi
 vps docker image prune -f > /dev/null \
   || echo "deploy-staging: WARNING could not remove the old images; run on the VPS: docker image prune -f" >&2
 echo "deploy-staging: ${sha:0:7} is live on staging"
+echo "deploy-staging: it is running until you stop it: scripts/staging.sh stop"

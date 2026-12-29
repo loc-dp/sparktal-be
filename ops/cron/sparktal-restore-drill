@@ -1,0 +1,3 @@
+# On the 2nd of each month at 19:41 UTC: restores the newest backup into a throwaway Postgres.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+41 19 2 * * root umask 077; /usr/local/bin/sparktal-restore.sh drill >> /var/log/sparktal-restore.log 2>&1

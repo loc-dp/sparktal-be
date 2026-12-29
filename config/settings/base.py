@@ -98,12 +98,19 @@ TEMPLATES = [
     },
 ]
 
+_database = env.db("DATABASE_URL", default="postgres://sparktal:sparktal@localhost:5432/sparktal")
 DATABASES = {
     "default": {
-        **env.db("DATABASE_URL", default="postgres://sparktal:sparktal@localhost:5432/sparktal"),
+        **_database,
         # Persistent connections must stay off under ASGI.
         "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=0),
         "CONN_HEALTH_CHECKS": True,
+        # Seconds to wait for Postgres to take a connection, so that one out of reach fails a
+        # request, and the readiness probe, soon. Added to what the URL's query string set.
+        "OPTIONS": {
+            **_database.get("OPTIONS", {}),
+            "connect_timeout": env.int("DB_CONNECT_TIMEOUT", default=5),
+        },
     },
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

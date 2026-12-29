@@ -7,6 +7,7 @@ at the arguments of the calls in `BUILDERS` and of every `APIException` class un
 `default_detail`, `error_messages` and permission `message`, at dicts that are filled and then
 raised, and at constants named `*_MESSAGE` or `*_MESSAGES`. It also refuses a `Response` with an
 error status written out: that one never reaches the exception handler, so it has no code at all.
+`REPORTS` names where such a `Response` is not a message.
 
 It reads the source without running it, so it does not see a new sentence that gets to an error
 some other way: through a lowercase variable; as a literal, or a constant with another name, that
@@ -84,6 +85,10 @@ HANDLER_VALUES = {
 NOT_MESSAGES = {
     "LATEST_MESSAGE",  # apps.chat.serializers: the name of a prefetch attribute
     "NEW_MESSAGE",  # apps.notifications.kinds: a notification kind
+}
+# (file, class) whose `Response` with an error status is a report for a program, with no message.
+REPORTS = {
+    ("apps/core/api.py", "ReadyView"),  # says which part is down, to a readiness probe
 }
 
 
@@ -283,13 +288,20 @@ def _check(module: Module) -> Iterator[str]:
     for node in module.nodes:
         if isinstance(node, ast.Call) and module.builds(node) is not None:
             raised |= {arg.id for arg in node.args if isinstance(arg, ast.Name)}
+    reports = {
+        inner
+        for outer in module.classes
+        if (module.path, outer.name) in REPORTS
+        for inner in ast.walk(outer)
+    }
 
     for node in module.nodes:
         match node:
             case ast.Call():
                 yield from _check_call(module, node)
                 yield from _check_params(module, node)
-                yield from _check_response(module, node)
+                if node not in reports:
+                    yield from _check_response(module, node)
                 for keyword in node.keywords:
                     if keyword.arg == "error_messages":
                         yield from _bare(module, keyword.value)
@@ -412,6 +424,13 @@ def test_the_guard_catches(source: str) -> None:
 )
 def test_the_guard_accepts(source: str) -> None:
     assert not list(_check(Module("sample.py", source)))
+
+
+def test_the_guard_passes_over_a_report_only_where_it_is_named() -> None:
+    source = "class {}:\n    def get(self):\n        return Response(body, status=503)"
+    assert not list(_check(Module("apps/core/api.py", source.format("ReadyView"))))
+    assert list(_check(Module("apps/core/api.py", source.format("CsrfView"))))
+    assert list(_check(Module("apps/jobs/api.py", source.format("ReadyView"))))
 
 
 # What the client reads. Each of these goes through a real view.

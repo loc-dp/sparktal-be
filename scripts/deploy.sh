@@ -15,6 +15,11 @@
 # stops it before a release whose schema the old code cannot run on, and an earlier attempt may have
 # applied that schema already.
 #
+# Before it builds, scripts/predeploy-check.sh runs what CI runs on that commit; a fault stops the
+# deploy. A commit older than the running release and a rollback are not checked: going back must
+# work at once. DEPLOY_SKIP_CHECKS=1 skips the checks in an emergency. On the self-hosted runner
+# nothing is checked either (the script says why).
+#
 # .github/workflows/deploy-vps.yml runs this same script on a self-hosted runner on the Mac:
 # after CI on main only when the repository variable AUTO_DEPLOY is 'true', or from "Run
 # workflow". DEPLOY_HOST and DEPLOY_SSH_KEY point it at another box. It stops when the VPS has
@@ -30,9 +35,12 @@ PREVIOUS=sparktal-be:previous
 FAILED=sparktal-be:failed
 
 die() { echo "deploy: $*" >&2; exit 1; }
-# A connection that stays silent for a minute counts as dropped; ssh then exits 255.
+# A connection that stays silent for a minute counts as dropped; ssh then exits 255. CONNECT_TIMEOUT
+# is the number of seconds to wait for a new one; without it the system decides.
+CONNECT_TIMEOUT=
 vps() {
-  ssh -i "$KEY" -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$HOST" "$@"
+  ssh -i "$KEY" -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+    ${CONNECT_TIMEOUT:+-o "ConnectTimeout=$CONNECT_TIMEOUT"} "$HOST" "$@"
 }
 
 # check_disk: stop, with nothing on the VPS changed yet, unless it has room for one more image next
@@ -72,12 +80,38 @@ cloudflare_refresher_warning() {
 }
 # --- Cloudflare IP refresher check (end) ---
 
-# The VPS adds compose.vps.yaml (not committed) on top of compose.prod.yaml when it exists.
+# What every remote script can call. The VPS adds compose.vps.yaml (not committed) on top of
+# compose.prod.yaml when it exists.
+#
+# release_image prints the image of the current API container, even a stopped one; nothing when there
+# is none. A container that never started (status created) is what a failed swap leaves behind, and a
+# one-off is a leftover `compose run`: neither shows that its image works.
+#
+# mark_deploying writes the file that keeps the watchdog (sparktal-be/ops/monitor) away from the
+# containers of this folder for 30 minutes, or starts these anew. It never fails: the deploy matters
+# more than an alarm.
 # shellcheck disable=SC2016  # expands on the VPS
-REMOTE_COMPOSE='compose() {
+REMOTE_FUNCTIONS='compose() {
   local files=(-f compose.prod.yaml)
   [ -f compose.vps.yaml ] && files+=(-f compose.vps.yaml)
   docker compose --env-file .env.production "${files[@]}" "$@"
+}
+release_image() {
+  local ids id state
+  ids=$(compose ps -a -q api) || return 1
+  for id in $ids; do
+    state=$(docker inspect -f "{{.State.Status}} {{index .Config.Labels \"com.docker.compose.oneoff\"}}" "$id") \
+      || return 1
+    case "$state" in
+      "created "* | *" True") continue ;;
+    esac
+    docker inspect -f "{{.Image}}" "$id"
+    return
+  done
+}
+mark_deploying() {
+  touch .git/sparktal-deploying 2> /dev/null \
+    || echo "deploy: WARNING cannot write $PWD/.git/sparktal-deploying: the watchdog may report this deploy as a problem" >&2
 }'
 
 # Runs the script on stdin on the VPS, in $DIR; its $2, $3… are the arguments given here. The script
@@ -90,30 +124,59 @@ remote() {
   vps bash -s -- "$DIR" "$@" <<< "set -euo pipefail
 trap '[ \$? -ne 255 ] || exit 1' EXIT
 cd \"\$1\"
-$REMOTE_COMPOSE
+$REMOTE_FUNCTIONS
 main() {
 $body
 }
 main \"\$@\" < /dev/null"
 }
 
-# keep_previous <tag>: tag the image of the current API container, even a stopped one, so
-# `rollback` can bring it back. A container that never started (status created) is what a failed
-# swap leaves behind, and a one-off is a leftover `compose run`: neither shows that its image works,
-# so without another container the tag stays on the image it is on.
+# keep_previous <tag>: tag the image of the current release, so `rollback` can bring it back. Without
+# one the tag stays on the image it is on.
 keep_previous() {
   remote "$1" <<'REMOTE'
-ids=$(compose ps -a -q api)
-for id in $ids; do
-  state=$(docker inspect -f '{{.State.Status}} {{index .Config.Labels "com.docker.compose.oneoff"}}' "$id")
-  case "$state" in
-    "created "* | *" True") continue ;;
-  esac
-  image=$(docker inspect -f '{{.Image}}' "$id")
-  docker tag "$image" "$2"
-  break
-done
+image=$(release_image)
+[ -z "$image" ] || docker tag "$image" "$2"
 REMOTE
+}
+
+# older_than_live: whether the release that runs now already contains the commit to deploy ($sha),
+# and is another one. As for a rollback, the revision label of the image says which commit runs: the
+# checkout can be ahead of it, and only stands in for a missing label. When the VPS does not say, the
+# answer is no, and the commit is checked like any other.
+older_than_live() {
+  local live
+  live=$(remote 2> /dev/null <<'REMOTE'
+image=$(release_image)
+rev=
+[ -z "$image" ] \
+  || rev=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+[ -n "$rev" ] || rev=$(git rev-parse HEAD)
+echo "$rev"
+REMOTE
+  ) || return 1
+  [ "$live" != "$sha" ] && git merge-base --is-ancestor "$sha" "$live" 2> /dev/null
+}
+
+# How this script ends once the deploy is marked: "ok" is set only where it is meant to succeed, since
+# bash 3.2 (macOS) ends with status 0 after an unset variable when there is a trap.
+RESULT=
+unmark_deploy() {
+  local status=$?
+  # The last message is out by now: without a network this must not hang for minutes.
+  CONNECT_TIMEOUT=10
+  vps "rm -f $DIR/.git/sparktal-deploying" > /dev/null 2>&1 || true
+  [ "$RESULT" = ok ] || [ "$status" -ne 0 ] || exit 1
+}
+
+# mark_deploy: tell the watchdog on the VPS that a deploy is under way, before anything there changes;
+# swap() does it again. From here on every way out of this script removes the mark: the trap covers
+# `die`, a failed command and a signal. After a dropped connection that is one more try. When it
+# fails too, the mark stays, and the watchdog ignores it once it is 30 minutes old: so it is not worth
+# a word, and it must change neither the message above it nor the exit code.
+mark_deploy() {
+  trap unmark_deploy EXIT
+  remote <<< mark_deploying || echo "deploy: WARNING could not mark the deploy on the VPS" >&2
 }
 
 # Prints "running" or "stopped": whether the API container runs now.
@@ -210,6 +273,7 @@ REMOTE
 # worker-io with its beat): two beats must never run.
 swap() {
   remote <<'REMOTE'
+mark_deploying
 if ! compose up -d --no-build --remove-orphans; then
   compose logs --tail=60 migrate
   exit 1
@@ -298,6 +362,7 @@ if [ "${1:-}" = rollback ]; then
     2) die "could not ask the VPS for the $PREVIOUS image; nothing was changed, run this again" ;;
   esac
   rev=$(previous_commit)
+  mark_deploy
   if [ -n "$rev" ]; then
     checkout_release "$rev"
   else
@@ -310,6 +375,7 @@ if [ "${1:-}" = rollback ]; then
   [ "$status" -eq 0 ] \
     || die "$PREVIOUS did not come up healthy; see the log above and inspect VPS manually"
   echo "deploy: rolled back to the previous image (migrations already applied stay applied)"
+  RESULT=ok
   exit 0
 fi
 
@@ -323,6 +389,13 @@ compose_file=$(git show "$sha:compose.prod.yaml") || die "could not read compose
 split=no
 if grep -q '^  worker-io:' <<< "$compose_file"; then split=yes; fi
 docker info > /dev/null 2>&1 || die "Docker is not running"
+
+if older_than_live; then
+  echo "deploy: ${sha:0:7} is older than the release that runs now, so it is not checked"
+else
+  scripts/predeploy-check.sh "$sha" \
+    || die "the checks failed; nothing was built and nothing on the VPS changed. In an emergency: DEPLOY_SKIP_CHECKS=1 scripts/deploy.sh ${sha:0:7}"
+fi
 
 echo "deploy: building ${sha:0:7} for linux/amd64"
 git archive --format=tar "$sha" | docker build --platform linux/amd64 --target prod \
@@ -338,6 +411,7 @@ if [ -z "$prev_head" ]; then
   prev_head=$(vps git -C "$DIR" rev-parse HEAD)
   echo "deploy: $PREVIOUS has no usable revision label; a rollback returns the checkout to ${prev_head:0:7}, where it is now"
 fi
+mark_deploy
 checkout_release "$sha"
 status=0
 check_split_workers || status=$?
@@ -395,3 +469,4 @@ vps docker rmi "$FAILED" > /dev/null 2>&1 || true # there is one only after a fa
 vps docker image prune -f > /dev/null \
   || echo "deploy: WARNING could not remove the old images; run on the VPS: docker image prune -f" >&2
 echo "deploy: ${sha:0:7} is live"
+RESULT=ok

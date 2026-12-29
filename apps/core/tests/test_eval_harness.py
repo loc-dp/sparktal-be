@@ -132,7 +132,7 @@ def test_an_evaluation_needs_a_date_and_a_note(
     assert not (tmp_path / "recorded.json").exists()
 
 
-def test_git_archive_leaves_the_harness_out() -> None:
+def test_git_archive_leaves_evals_and_ops_out() -> None:
     """Both deploy scripts build the image from `git archive`, which does not read .dockerignore."""
     if not (config.REPO / ".git").exists():
         pytest.skip("not a git checkout")
@@ -145,9 +145,9 @@ def test_git_archive_leaves_the_harness_out() -> None:
     with tarfile.open(fileobj=io.BytesIO(git("archive", "HEAD"))) as tar:
         sent = set(tar.getnames())
 
-    harness = {path for path in tracked if path.startswith("evals/")}
-    assert harness
-    assert tracked - sent == harness  # the folder, and nothing else
+    left_out = {path for path in tracked if path.startswith(("evals/", "ops/"))}
+    assert {path.split("/")[0] for path in left_out} == {"evals", "ops"}
+    assert tracked - sent == left_out  # these two folders, and nothing else
 
 
 def run_script(

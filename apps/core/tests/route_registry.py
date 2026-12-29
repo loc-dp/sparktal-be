@@ -437,6 +437,7 @@ OBJECT_ROUTES: dict[str, Probe] = {
 # URL name -> why anyone may call it.
 PUBLIC_ROUTES: dict[str, str] = {
     "health": "liveness probe; says only that the API is up",
+    "health-ready": "readiness probe; says only whether the database and Redis answer",
     "csrf": "sets the CSRF cookie that signing in needs",
     "public-job": "preview of a live job by its unguessable share token",
 }

@@ -1,0 +1,10 @@
+# The logs of the jobs in ops/cron. /var/log/update-cloudflare-ips.log is left out on purpose:
+# scripts/deploy.sh reads its last line, and copytruncate would leave none for up to a week.
+/var/log/sparktal-*.log {
+    monthly
+    rotate 6
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

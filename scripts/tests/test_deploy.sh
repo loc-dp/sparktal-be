@@ -7,7 +7,11 @@
 # A case is: new_case "name", then [FAKE_X=…] run_script deploy.sh [args], then expect_* lines.
 # Everything it touches lives in $T: bin/ (the fakes), home/ ($HOME), vps/ (the checkout on the
 # VPS), cf.log (the IP refresher's log, absent unless the case writes it), calls.log (one line per
-# git or docker call, and the options of each ssh) and output (what the script printed).
+# git or docker call, and the options of each ssh), marks.log and output (what the script printed).
+#
+# marks.log: for every move of the checkout and every `compose up` that starts the release, whether
+# the deploy marker for the watchdog was there: fresh, old (shipping the image and a swap each age
+# it by hours) or none. After every run_script it must be gone, unless FAKE_SSH_DEAD is set.
 #
 # Switches, set in front of run_script:
 #   FAKE_STOPPED=<service>    its container is stopped until the first `compose up`
@@ -38,6 +42,9 @@
 #                             FAKE_SSH_DROP_NTH counts to) runs to its end on the VPS, but the
 #                             connection drops: its output is lost and ssh exits 255
 #   FAKE_SSH_DEAD=1           after that drop no new connection works either
+#   FAKE_OLDER=1              the commit being shipped is an ancestor of the one that runs
+#   FAKE_CHECK_FAIL=1         scripts/predeploy-check.sh finds a fault
+#   FAKE_KILL=1               the deploy is killed while it ships the image
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -77,6 +84,7 @@ FAKE
   cat > "$T/bin/git" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "git $*" >> "$FAKE_T/calls.log"
+case "$*" in "reset "*) echo "reset $("$FAKE_T/bin/mark-state")" >> "$FAKE_T/marks.log" ;; esac
 if [ -n "${FAKE_GIT_FAIL:-}" ] && [[ "$*" == *"$FAKE_GIT_FAIL"* ]]; then
   echo "fake git: failed on request" >&2
   exit 1
@@ -99,12 +107,17 @@ if [ . -ef "$FAKE_T/vps" ]; then
       fi
       ;;
   esac
+else
+  case "$*" in
+    "merge-base --is-ancestor "*" origin/main") ;;
+    "merge-base --is-ancestor "*) [ -n "${FAKE_OLDER:-}" ] || exit 1 ;;
+  esac
 fi
 
 case "$*" in
   "rev-parse --show-toplevel") echo "$FAKE_T" ;;
   "rev-parse --verify "*) echo newsha1234567 ;;
-  "-C "*" rev-parse HEAD") vps_head ;;
+  "-C "*" rev-parse HEAD" | "rev-parse HEAD") vps_head ;;
   "archive "*) echo x ;;
   # The compose file of the commit: this repository's, or the shape from before the queue split.
   "show "*:compose.prod.yaml)
@@ -173,6 +186,8 @@ compose() {
       ;;
     "ps -q "*) ! running "$3" || echo "cid-$3" ;;
     "up -d --no-build"*)
+      echo "up $("$FAKE_T/bin/mark-state")" >> "$FAKE_T/marks.log"
+      touch -c -t 202601010000 "$FAKE_T/vps/.git/sparktal-deploying"
       if [ -n "${FAKE_MIGRATE_FAIL:-}" ] && ! rolled_back; then
         echo "service \"migrate\" didn't complete successfully: exit 1" >&2
         exit 1
@@ -249,13 +264,33 @@ case "$*" in
     ;;
   info | "tag "* | "rmi "* | "image prune"* | "image inspect "*) ;;
   "build "*) cat > /dev/null ;;
-  "save "*) echo x ;;
-  load | "load "*) cat > /dev/null; [ -z "${FAKE_LOAD_FAIL:-}" ] || exit 1 ;;
+  "save "*)
+    [ -z "${FAKE_KILL:-}" ] || kill -TERM "$(cat "$FAKE_T/pid")"
+    echo x
+    ;;
+  load | "load "*)
+    cat > /dev/null
+    touch -c -t 202601010000 "$FAKE_T/vps/.git/sparktal-deploying"
+    [ -z "${FAKE_LOAD_FAIL:-}" ] || exit 1
+    ;;
   *) unexpected "$*" ;;
 esac
 FAKE
 
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$T/bin/sleep"
+
+  cat > "$T/bin/mark-state" <<'FAKE'
+#!/usr/bin/env bash
+mark="$FAKE_T/vps/.git/sparktal-deploying"
+if [ ! -e "$mark" ]; then echo none; elif [ -n "$(find "$mark" -mmin -5)" ]; then echo fresh; else echo old; fi
+FAKE
+
+  # The one in the repository runs for minutes; test_predeploy_check.sh covers it.
+  cat > "$T/scripts/predeploy-check.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "predeploy-check $*" >> "$FAKE_T/calls.log"
+[ -z "${FAKE_CHECK_FAIL:-}" ] || { echo "fake check: apps/x.py is wrong" >&2; exit 1; }
+FAKE
 
   cat > "$T/bin/df" <<'FAKE'
 #!/usr/bin/env bash
@@ -263,15 +298,16 @@ echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "x 1 1 ${FAKE_FREE_KB:-99999999} 1% /"
 FAKE
 
-  chmod +x "$T"/bin/*
+  chmod +x "$T"/bin/* "$T"/scripts/*
 }
 
 new_case() {
   finish_case
   CASE=$1
   T=$(mktemp -d)
-  mkdir "$T/bin" "$T/home" "$T/vps"
+  mkdir "$T/bin" "$T/home" "$T/scripts" "$T/vps" "$T/vps/.git"
   : > "$T/calls.log"
+  : > "$T/marks.log"
   write_fakes
 }
 
@@ -294,8 +330,11 @@ run_script() {
   (
     cd "$T"
     PATH="$T/bin:$PATH" FAKE_T="$T" FAKE_ROOT="$ROOT" HOME="$T/home" DEPLOY_DIR="$T/vps" CF_LOG="$T/cf.log" \
-      DEPLOY_HOST=fake-vps.invalid bash "$ROOT/scripts/$script" "$@"
+      DEPLOY_HOST=fake-vps.invalid \
+      bash -c 'echo $$ > "$FAKE_T/pid"; exec bash "$@"' - "${SCRIPTS:-$ROOT/scripts}/$script" "$@"
   ) > "$T/output" 2>&1 < /dev/null || STATUS=$?
+  [ -n "${FAKE_SSH_DEAD:-}" ] || [ ! -e "$T/vps/.git/sparktal-deploying" ] \
+    || fail "left the deploy marker on the VPS"
 }
 
 fail() {
@@ -316,6 +355,12 @@ expect_output() { grep -qF -- "$1" "$T/output" || fail "output lacks: $1"; }
 expect_no_output() { ! grep -qF -- "$1" "$T/output" || fail "output has: $1"; }
 expect_call() { grep -qF -- "$1" "$T/calls.log" || fail "never called: $1"; }
 expect_no_call() { ! grep -qF -- "$1" "$T/calls.log" || fail "called: $1"; }
+
+# expect_marks <line>…: marks.log is exactly these lines.
+expect_marks() {
+  [ "$(cat "$T/marks.log")" = "$(printf '%s\n' "$@")" ] || fail "marks.log is: $(tr '\n' ',' < "$T/marks.log")"
+}
+expect_last_line() { [[ "$(tail -n 1 "$T/output")" == *"$1"* ]] || fail "the last line lacks: $1"; }
 
 # expect_order A B C…: A is called, then B on a later line, then C after that B. Repeat a text to
 # ask for a second call. Commands of one pipeline (docker save | … docker load) log in any order.
@@ -848,6 +893,167 @@ expect_output "could not read the free disk space on the VPS"
 expect_no_call "docker tag"
 expect_no_call "docker load"
 
+# --- the checks before a deploy (scripts/predeploy-check.sh)
+new_case "the commit is checked before anything is built"
+run_script deploy.sh
+expect_success
+expect_order "predeploy-check newsha1234567" "docker build"
+
+new_case "the checks fail: nothing is built and nothing on the VPS changes"
+FAKE_CHECK_FAIL=1 run_script deploy.sh
+expect_failure
+expect_output "apps/x.py is wrong"
+expect_output "deploy: the checks failed"
+expect_output "DEPLOY_SKIP_CHECKS=1"
+expect_no_call "docker build"
+expect_no_call "docker tag"
+expect_no_call "docker load"
+expect_marks ""
+
+# Going back must work at once, also when the old commit fails today's checks.
+new_case "a commit older than the running release is not checked"
+FAKE_OLDER=1 FAKE_CHECK_FAIL=1 run_script deploy.sh
+expect_success
+expect_output "newsha1 is older than the release that runs now"
+expect_no_call "predeploy-check"
+expect_call "git merge-base --is-ancestor newsha1234567 oldsha1234567"
+
+# As for a rollback: the running image says which commit runs, not the checkout.
+new_case "older is measured by the running image, not by the checkout"
+FAKE_VPS_HEAD=newsha1234567 FAKE_REV=abc999 FAKE_OLDER=1 run_script deploy.sh
+expect_success
+expect_call "git merge-base --is-ancestor newsha1234567 abc999"
+expect_no_call "predeploy-check"
+
+new_case "older is measured by the checkout when the running image has no label"
+FAKE_VPS_HEAD=def456 FAKE_REV='' FAKE_OLDER=1 run_script deploy.sh
+expect_success
+expect_call "git merge-base --is-ancestor newsha1234567 def456"
+expect_no_call "predeploy-check"
+
+new_case "the commit that runs now is checked like a new one"
+FAKE_REV=newsha1234567 FAKE_OLDER=1 run_script deploy.sh
+expect_success
+expect_call "predeploy-check newsha1234567"
+
+new_case "the VPS cannot say what runs now: the commit is checked"
+FAKE_SSH_DROP="image inspect -f" run_script deploy.sh
+expect_success
+expect_order "predeploy-check newsha1234567" "docker build"
+
+new_case "a rollback is not checked"
+FAKE_CHECK_FAIL=1 run_script deploy.sh rollback
+expect_success
+expect_no_call "predeploy-check"
+
+# --- the deploy marker, which keeps the watchdog on the VPS quiet
+new_case "marker: there before the checkout moves, renewed for the swap, gone at the end"
+run_script deploy.sh
+expect_success
+expect_marks "reset fresh" "up fresh"
+
+new_case "marker: gone after a deploy that stops at the checkout"
+FAKE_GIT_FAIL="reset -q --keep newsha1234567" run_script deploy.sh
+expect_failure
+expect_marks "reset fresh"
+
+new_case "marker: gone after a deploy aborted before the swap"
+FAKE_LOAD_FAIL=1 run_script deploy.sh
+expect_failure
+expect_marks "reset fresh" "reset old"
+
+new_case "marker: gone after a failed swap and its rollback, renewed for both swaps"
+FAKE_UNHEALTHY=worker run_script deploy.sh
+expect_failure
+expect_output "rolled back; newsha1 is not live"
+expect_marks "reset fresh" "up fresh" "reset old" "up fresh"
+
+new_case "marker: gone after an automatic rollback that fails"
+FAKE_DOCKER_FAIL="config --services" run_script deploy.sh
+expect_failure
+expect_output "automatic rollback failed"
+expect_marks "reset fresh" "up fresh" "reset old" "up fresh"
+
+new_case "marker: gone after a manual rollback"
+run_script deploy.sh rollback
+expect_success
+expect_marks "reset fresh" "up fresh"
+
+new_case "marker: gone after a manual rollback that fails"
+FAKE_DOCKER_FAIL="config --services" run_script deploy.sh rollback
+expect_failure
+expect_marks "reset fresh" "up fresh"
+
+new_case "marker: a rollback with nothing to go back to writes none"
+FAKE_NO_PREVIOUS=1 run_script deploy.sh rollback
+expect_failure
+[ ! -s "$T/marks.log" ] || fail "changed something"
+
+new_case "marker: gone after the connection dropped during the swap"
+FAKE_SSH_DROP="up -d --no-build" run_script deploy.sh
+expect_swap_unknown
+[ "$STATUS" -eq 1 ] || fail "expected exit 1, got $STATUS"
+expect_marks "reset fresh" "up fresh"
+
+new_case "marker: gone after the connection dropped during a manual rollback"
+FAKE_SSH_DROP="up -d --no-build" run_script deploy.sh rollback
+expect_failure
+expect_last_line "run scripts/deploy.sh rollback again"
+expect_marks "reset fresh" "up fresh"
+
+# Nothing can remove it then: the watchdog ignores it after 30 minutes.
+new_case "marker: the connection stays down: same message, same exit code"
+FAKE_SSH_DROP="up -d --no-build" FAKE_SSH_DEAD=1 run_script deploy.sh
+expect_swap_unknown
+[ "$STATUS" -eq 1 ] || fail "expected exit 1, got $STATUS"
+expect_last_line "deploy: lost the connection to the VPS during the swap"
+[ -e "$T/vps/.git/sparktal-deploying" ] || fail "the case does not leave a marker, so it proves nothing"
+
+new_case "marker: gone after the deploy was killed"
+FAKE_KILL=1 run_script deploy.sh
+[ "$STATUS" -eq 143 ] || fail "expected exit 143, got $STATUS"
+expect_marks "reset fresh"
+
+new_case "marker: removing it waits 10 seconds for a connection, not until TCP gives up"
+run_script deploy.sh
+expect_success
+[[ "$(grep "^ssh " "$T/calls.log" | tail -n 1)" == *"-o ConnectTimeout=10"* ]] || fail "no time limit"
+[ "$(grep -c "ConnectTimeout" "$T/calls.log")" -eq 1 ] || fail "other calls have it too"
+
+# An unset variable ends bash 3.2 with status 0 when there is an EXIT trap.
+new_case "marker: a bug in the script itself is not a success"
+mkdir "$T/broken"
+# shellcheck disable=SC2016  # not for this shell
+sed 's/^checkout_release "$sha"$/echo "$NOT_SET"/' "$ROOT/scripts/deploy.sh" > "$T/broken/deploy.sh"
+SCRIPTS="$T/broken" run_script deploy.sh
+expect_output "NOT_SET"
+expect_failure
+
+new_case "marker: it cannot be written: a warning, and the release goes live"
+rmdir "$T/vps/.git"
+run_script deploy.sh
+expect_success
+expect_output "deploy: WARNING cannot write $T/vps/.git/sparktal-deploying"
+expect_last_line "newsha1 is live"
+
+new_case "marker: it cannot be written: a failed swap is still a failed swap"
+rmdir "$T/vps/.git"
+FAKE_UNHEALTHY=worker run_script deploy.sh
+expect_failure
+expect_output "WARNING cannot write"
+expect_last_line "rolled back; newsha1 is not live"
+
+new_case "marker: the connection drops while it is written: a warning, and the release goes live"
+FAKE_SSH_DROP=$'main() {\nmark_deploying' run_script deploy.sh
+expect_success
+expect_output "deploy: WARNING could not mark the deploy on the VPS"
+expect_last_line "newsha1 is live"
+
+new_case "marker: gone after a failed swap that nothing rolls back"
+FAKE_STOPPED=api FAKE_UNHEALTHY=worker run_script deploy.sh
+expect_no_rollback_nothing_pending
+expect_marks "reset fresh" "up fresh"
+
 # deploy-staging.sh reads .env.production on the VPS before it builds. compose.prod.yaml is the
 # one of the last deploy.
 staging_env() {
@@ -937,12 +1143,29 @@ expect_staging_untouched
 expect_output "docker compose could not read the project on the VPS"
 expect_no_output "fix compose.vps.yaml first"
 
+new_case "a staging deploy is not checked, writes no marker and ends with how to stop staging"
+staging_env
+FAKE_CHECK_FAIL=1 run_script deploy-staging.sh
+expect_success
+expect_no_call "predeploy-check"
+expect_marks "up none"
+expect_last_line "it is running until you stop it: scripts/staging.sh stop"
+# The cron job for that is a file in ops/, not installed yet.
+expect_no_output "night"
+
+new_case "a staging deploy whose swap fails: how to stop staging comes last, the exit code stays"
+staging_env
+FAKE_DOCKER_FAIL="up -d" FAKE_DOCKER_STATUS=17 run_script deploy-staging.sh
+[ "$STATUS" -eq 17 ] || fail "expected exit 17, got $STATUS"
+expect_no_output "is live"
+expect_last_line "what runs on staging now stays until you stop it: scripts/staging.sh stop"
+
 new_case "a staging deploy whose final prune fails: warn, the release is live"
 staging_env
 FAKE_DOCKER_FAIL="image prune" run_script deploy-staging.sh
 expect_success
 expect_output "deploy-staging: WARNING could not remove the old images"
-[[ "$(tail -n 1 "$T/output")" == *"newsha1 is live on staging" ]] || fail "the last line is not 'is live'"
+expect_output "newsha1 is live on staging"
 
 new_case "low disk: a staging deploy stops before it changes anything on the VPS"
 staging_env

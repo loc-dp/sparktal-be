@@ -1,0 +1,7 @@
+# Every night at 19:00 UTC, 02:00 in Vietnam: stops staging, which shares the memory with production,
+# before the backup at 19:17 and the monthly restore drill at 19:41 need some of it.
+# scripts/staging.sh does the same by hand, and starts it again. Once this is installed, staging has to
+# be started each day it is used. Without STACK_NAME, compose.prod.yaml means the production project:
+# hence the check of the env file.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 19 * * * root umask 077; for d in /srv/sparktal-stg/sparktal-fe /srv/sparktal-stg/sparktal-be; do (cd "$d" || exit; if grep -qxE 'STACK_NAME=sparktal(-fe)?-stg' .env.production; then f="-f compose.prod.yaml"; [ ! -f compose.vps.yaml ] || f="$f -f compose.vps.yaml"; docker compose --env-file .env.production $f stop; else echo "$d is not a staging folder"; fi); done >> /var/log/sparktal-staging-stop.log 2>&1

@@ -78,9 +78,12 @@ EXPOSE 8000
 # number of workers, and FORWARDED_ALLOW_IPS lets the reverse proxy name the client's address.
 # Each worker is replaced after 5000 to 6000 requests, so slow memory growth cannot build up; a
 # recycled worker closes its WebSockets and the app reconnects.
+# No control socket (what `gunicornc` talks to; nothing here uses it): gunicorn would put it under
+# the home directory, /app, which is read-only, and log a permission error at each start.
 CMD ["gunicorn", "config.asgi:application", \
      "--worker-class", "uvicorn_worker.UvicornWorker", \
      "--bind", "0.0.0.0:8000", \
      "--timeout", "120", \
      "--access-logfile", "-", \
-     "--max-requests", "5000", "--max-requests-jitter", "1000"]
+     "--max-requests", "5000", "--max-requests-jitter", "1000", \
+     "--no-control-socket"]

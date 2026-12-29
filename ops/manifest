@@ -1,0 +1,14 @@
+# id|repo path relative to sparktal-be|VPS path|mode|owner:group|kind
+backup-script|ops/backup/sparktal-backup.sh|/usr/local/bin/sparktal-backup.sh|0755|root:root|shell
+restore-script|ops/backup/sparktal-restore.sh|/usr/local/bin/sparktal-restore.sh|0755|root:root|shell
+cron-backup|ops/cron/sparktal-backup|/etc/cron.d/sparktal-backup|0644|root:root|cron
+cron-restore|ops/cron/sparktal-restore-drill|/etc/cron.d/sparktal-restore-drill|0644|root:root|cron
+watchdog|ops/monitor/sparktal-watchdog.sh|/usr/local/bin/sparktal-watchdog|0755|root:root|shell
+cron-staging-stop|ops/cron/sparktal-staging-stop|/etc/cron.d/sparktal-staging-stop|0644|root:root|cron
+cron-watchdog|ops/cron/sparktal-watchdog|/etc/cron.d/sparktal-watchdog|0644|root:root|cron
+cron-cf-ips|ops/cron/update-cloudflare-ips|/etc/cron.d/update-cloudflare-ips|0644|root:root|cron
+cf-ips-script|scripts/update-cloudflare-ips.sh|/usr/local/bin/update-cloudflare-ips|0755|root:root|shell
+daemon-json|ops/docker/daemon.json|/etc/docker/daemon.json|0644|root:root|json
+logrotate|ops/logrotate/sparktal|/etc/logrotate.d/sparktal|0644|root:root|plain
+sshd-password|ops/sshd/10-no-password.conf|/etc/ssh/sshd_config.d/10-no-password.conf|0644|root:root|sshd
+sshd-root|ops/sshd/20-no-root.conf|/etc/ssh/sshd_config.d/20-no-root.conf|0644|root:root|sshd

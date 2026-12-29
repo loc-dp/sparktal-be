@@ -32,13 +32,17 @@ x-app: &app
     - no-new-privileges:true
   restart: unless-stopped
   logging: *logging
+  oom_score_adj: ${OOM_SCORE_ADJ:-0}
 
 # Memory caps: the 4GB VPS has no swap, so one runaway container must be killed alone rather
 # than the kernel picking a victim (Postgres included). Staging's compose.vps.yaml overrides them.
+# When the whole VPS runs out all the same, staging sets OOM_SCORE_ADJ=500 in its .env.production:
+# the kernel then kills one of its processes before one of production.
 services:
   postgres:
     image: postgres:18-trixie@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
     mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    oom_score_adj: ${OOM_SCORE_ADJ:-0}
     # pg_stat_statements totals the time of every query, once someone has run CREATE EXTENSION for it
     # (DEPLOY-VPSDIME.md §11); a `command:` in compose.vps.yaml would drop it. Django binds values on
     # the client, so a logged statement holds personal data: the slow-statement log stays off, and
@@ -69,6 +73,7 @@ services:
   redis:
     image: redis:8.10@sha256:2c2dff791878316e3b083188be0d578423b24813cdda5de0e80ea4f7b3e6bfd6
     mem_limit: ${REDIS_MEM_LIMIT:-256m}
+    oom_score_adj: ${OOM_SCORE_ADJ:-0}
     # Chat and the Celery queue live here. Append-only keeps queued work across a restart.
     # volatile-lru: when full, Redis drops keys that have a TTL (cache, throttle counters, task
     # results, channel groups) and never the Celery queue lists, which have none. noeviction would
